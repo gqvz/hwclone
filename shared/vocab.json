@@ -1,0 +1,760 @@
+{
+ "version": 1,
+ "notes": "Symbol id = Unicode char as emitted by MathJax (data-c code point). Component id = snake_case. Orchestrator-owned contract.",
+ "symbols": [
+  {
+   "id": "0",
+   "latex": "0",
+   "group": "digit"
+  },
+  {
+   "id": "1",
+   "latex": "1",
+   "group": "digit"
+  },
+  {
+   "id": "2",
+   "latex": "2",
+   "group": "digit"
+  },
+  {
+   "id": "3",
+   "latex": "3",
+   "group": "digit"
+  },
+  {
+   "id": "4",
+   "latex": "4",
+   "group": "digit"
+  },
+  {
+   "id": "5",
+   "latex": "5",
+   "group": "digit"
+  },
+  {
+   "id": "6",
+   "latex": "6",
+   "group": "digit"
+  },
+  {
+   "id": "7",
+   "latex": "7",
+   "group": "digit"
+  },
+  {
+   "id": "8",
+   "latex": "8",
+   "group": "digit"
+  },
+  {
+   "id": "9",
+   "latex": "9",
+   "group": "digit"
+  },
+  {
+   "id": "α",
+   "latex": "\\alpha",
+   "group": "greek"
+  },
+  {
+   "id": "β",
+   "latex": "\\beta",
+   "group": "greek"
+  },
+  {
+   "id": "γ",
+   "latex": "\\gamma",
+   "group": "greek"
+  },
+  {
+   "id": "δ",
+   "latex": "\\delta",
+   "group": "greek"
+  },
+  {
+   "id": "ε",
+   "latex": "\\varepsilon",
+   "group": "greek"
+  },
+  {
+   "id": "ϵ",
+   "latex": "\\epsilon",
+   "group": "greek"
+  },
+  {
+   "id": "ζ",
+   "latex": "\\zeta",
+   "group": "greek"
+  },
+  {
+   "id": "η",
+   "latex": "\\eta",
+   "group": "greek"
+  },
+  {
+   "id": "θ",
+   "latex": "\\theta",
+   "group": "greek"
+  },
+  {
+   "id": "ι",
+   "latex": "\\iota",
+   "group": "greek"
+  },
+  {
+   "id": "κ",
+   "latex": "\\kappa",
+   "group": "greek"
+  },
+  {
+   "id": "λ",
+   "latex": "\\lambda",
+   "group": "greek"
+  },
+  {
+   "id": "μ",
+   "latex": "\\mu",
+   "group": "greek"
+  },
+  {
+   "id": "ν",
+   "latex": "\\nu",
+   "group": "greek"
+  },
+  {
+   "id": "ξ",
+   "latex": "\\xi",
+   "group": "greek"
+  },
+  {
+   "id": "π",
+   "latex": "\\pi",
+   "group": "greek"
+  },
+  {
+   "id": "ρ",
+   "latex": "\\rho",
+   "group": "greek"
+  },
+  {
+   "id": "σ",
+   "latex": "\\sigma",
+   "group": "greek"
+  },
+  {
+   "id": "τ",
+   "latex": "\\tau",
+   "group": "greek"
+  },
+  {
+   "id": "υ",
+   "latex": "\\upsilon",
+   "group": "greek"
+  },
+  {
+   "id": "ϕ",
+   "latex": "\\phi",
+   "group": "greek"
+  },
+  {
+   "id": "φ",
+   "latex": "\\varphi",
+   "group": "greek"
+  },
+  {
+   "id": "χ",
+   "latex": "\\chi",
+   "group": "greek"
+  },
+  {
+   "id": "ψ",
+   "latex": "\\psi",
+   "group": "greek"
+  },
+  {
+   "id": "ω",
+   "latex": "\\omega",
+   "group": "greek"
+  },
+  {
+   "id": "Γ",
+   "latex": "\\Gamma",
+   "group": "greek"
+  },
+  {
+   "id": "Δ",
+   "latex": "\\Delta",
+   "group": "greek"
+  },
+  {
+   "id": "Θ",
+   "latex": "\\Theta",
+   "group": "greek"
+  },
+  {
+   "id": "Λ",
+   "latex": "\\Lambda",
+   "group": "greek"
+  },
+  {
+   "id": "Π",
+   "latex": "\\Pi",
+   "group": "greek"
+  },
+  {
+   "id": "Σ",
+   "latex": "\\Sigma",
+   "group": "greek"
+  },
+  {
+   "id": "Φ",
+   "latex": "\\Phi",
+   "group": "greek"
+  },
+  {
+   "id": "Ψ",
+   "latex": "\\Psi",
+   "group": "greek"
+  },
+  {
+   "id": "Ω",
+   "latex": "\\Omega",
+   "group": "greek"
+  },
+  {
+   "id": "+",
+   "latex": "+",
+   "group": "operator"
+  },
+  {
+   "id": "−",
+   "latex": "-",
+   "group": "operator"
+  },
+  {
+   "id": "×",
+   "latex": "\\times",
+   "group": "operator"
+  },
+  {
+   "id": "÷",
+   "latex": "\\div",
+   "group": "operator"
+  },
+  {
+   "id": "⋅",
+   "latex": "\\cdot",
+   "group": "operator"
+  },
+  {
+   "id": "±",
+   "latex": "\\pm",
+   "group": "operator"
+  },
+  {
+   "id": "∓",
+   "latex": "\\mp",
+   "group": "operator"
+  },
+  {
+   "id": "=",
+   "latex": "=",
+   "group": "relation"
+  },
+  {
+   "id": "≠",
+   "latex": "\\neq",
+   "group": "relation"
+  },
+  {
+   "id": "<",
+   "latex": "<",
+   "group": "relation"
+  },
+  {
+   "id": ">",
+   "latex": ">",
+   "group": "relation"
+  },
+  {
+   "id": "≤",
+   "latex": "\\leq",
+   "group": "relation"
+  },
+  {
+   "id": "≥",
+   "latex": "\\geq",
+   "group": "relation"
+  },
+  {
+   "id": "≈",
+   "latex": "\\approx",
+   "group": "relation"
+  },
+  {
+   "id": "≡",
+   "latex": "\\equiv",
+   "group": "relation"
+  },
+  {
+   "id": "∝",
+   "latex": "\\propto",
+   "group": "relation"
+  },
+  {
+   "id": "∼",
+   "latex": "\\sim",
+   "group": "relation"
+  },
+  {
+   "id": "∈",
+   "latex": "\\in",
+   "group": "relation"
+  },
+  {
+   "id": "⊂",
+   "latex": "\\subset",
+   "group": "relation"
+  },
+  {
+   "id": "∪",
+   "latex": "\\cup",
+   "group": "operator"
+  },
+  {
+   "id": "∩",
+   "latex": "\\cap",
+   "group": "operator"
+  },
+  {
+   "id": "∫",
+   "latex": "\\int",
+   "group": "bigop"
+  },
+  {
+   "id": "∮",
+   "latex": "\\oint",
+   "group": "bigop"
+  },
+  {
+   "id": "∑",
+   "latex": "\\sum",
+   "group": "bigop"
+  },
+  {
+   "id": "∏",
+   "latex": "\\prod",
+   "group": "bigop"
+  },
+  {
+   "id": "√",
+   "latex": "\\sqrt{}",
+   "group": "bigop"
+  },
+  {
+   "id": "∂",
+   "latex": "\\partial",
+   "group": "misc"
+  },
+  {
+   "id": "∇",
+   "latex": "\\nabla",
+   "group": "misc"
+  },
+  {
+   "id": "∞",
+   "latex": "\\infty",
+   "group": "misc"
+  },
+  {
+   "id": "∀",
+   "latex": "\\forall",
+   "group": "misc"
+  },
+  {
+   "id": "∃",
+   "latex": "\\exists",
+   "group": "misc"
+  },
+  {
+   "id": "ℏ",
+   "latex": "\\hbar",
+   "group": "misc"
+  },
+  {
+   "id": "°",
+   "latex": "^\\circ",
+   "group": "misc"
+  },
+  {
+   "id": "′",
+   "latex": "'",
+   "group": "misc"
+  },
+  {
+   "id": "…",
+   "latex": "\\ldots",
+   "group": "misc"
+  },
+  {
+   "id": "⋯",
+   "latex": "\\cdots",
+   "group": "misc"
+  },
+  {
+   "id": "→",
+   "latex": "\\to",
+   "group": "arrow"
+  },
+  {
+   "id": "←",
+   "latex": "\\leftarrow",
+   "group": "arrow"
+  },
+  {
+   "id": "↔",
+   "latex": "\\leftrightarrow",
+   "group": "arrow"
+  },
+  {
+   "id": "⇒",
+   "latex": "\\Rightarrow",
+   "group": "arrow"
+  },
+  {
+   "id": "⇔",
+   "latex": "\\Leftrightarrow",
+   "group": "arrow"
+  },
+  {
+   "id": "↑",
+   "latex": "\\uparrow",
+   "group": "arrow"
+  },
+  {
+   "id": "↓",
+   "latex": "\\downarrow",
+   "group": "arrow"
+  },
+  {
+   "id": "↦",
+   "latex": "\\mapsto",
+   "group": "arrow"
+  },
+  {
+   "id": "(",
+   "latex": "(",
+   "group": "bracket"
+  },
+  {
+   "id": ")",
+   "latex": ")",
+   "group": "bracket"
+  },
+  {
+   "id": "[",
+   "latex": "[",
+   "group": "bracket"
+  },
+  {
+   "id": "]",
+   "latex": "]",
+   "group": "bracket"
+  },
+  {
+   "id": "{",
+   "latex": "\\{",
+   "group": "bracket"
+  },
+  {
+   "id": "}",
+   "latex": "\\}",
+   "group": "bracket"
+  },
+  {
+   "id": "⟨",
+   "latex": "\\langle",
+   "group": "bracket"
+  },
+  {
+   "id": "⟩",
+   "latex": "\\rangle",
+   "group": "bracket"
+  },
+  {
+   "id": "|",
+   "latex": "|",
+   "group": "bracket"
+  },
+  {
+   "id": "‖",
+   "latex": "\\|",
+   "group": "bracket"
+  },
+  {
+   "id": ".",
+   "latex": ".",
+   "group": "punct"
+  },
+  {
+   "id": ",",
+   "latex": ",",
+   "group": "punct"
+  },
+  {
+   "id": ";",
+   "latex": ";",
+   "group": "punct"
+  },
+  {
+   "id": ":",
+   "latex": ":",
+   "group": "punct"
+  },
+  {
+   "id": "!",
+   "latex": "!",
+   "group": "punct"
+  },
+  {
+   "id": "?",
+   "latex": "?",
+   "group": "punct"
+  },
+  {
+   "id": "'",
+   "latex": "'",
+   "group": "punct"
+  },
+  {
+   "id": "\"",
+   "latex": "\"",
+   "group": "punct"
+  },
+  {
+   "id": "-",
+   "latex": "\\text{-}",
+   "group": "punct"
+  },
+  {
+   "id": "/",
+   "latex": "/",
+   "group": "punct"
+  },
+  {
+   "id": "%",
+   "latex": "\\%",
+   "group": "punct"
+  },
+  {
+   "id": "&",
+   "latex": "\\&",
+   "group": "punct"
+  },
+  {
+   "id": "#",
+   "latex": "\\#",
+   "group": "punct"
+  },
+  {
+   "id": "@",
+   "latex": "@",
+   "group": "punct"
+  },
+  {
+   "id": "*",
+   "latex": "*",
+   "group": "punct"
+  },
+  {
+   "id": "_",
+   "latex": "\\_",
+   "group": "punct"
+  },
+  {
+   "id": "µ",
+   "latex": "\\mu",
+   "group": "unit"
+  },
+  {
+   "id": "•",
+   "latex": "\\bullet",
+   "group": "circuit"
+  }
+ ],
+ "components": [
+  {
+   "id": "resistor",
+   "label": "Resistor",
+   "schemdraw": "Resistor",
+   "terminals": 2,
+   "prefix": "R"
+  },
+  {
+   "id": "capacitor",
+   "label": "Capacitor",
+   "schemdraw": "Capacitor",
+   "terminals": 2,
+   "prefix": "C"
+  },
+  {
+   "id": "capacitor_polar",
+   "label": "Polarized capacitor",
+   "schemdraw": "Capacitor2",
+   "terminals": 2,
+   "prefix": "CP"
+  },
+  {
+   "id": "inductor",
+   "label": "Inductor",
+   "schemdraw": "Inductor2",
+   "terminals": 2,
+   "prefix": "L"
+  },
+  {
+   "id": "diode",
+   "label": "Diode",
+   "schemdraw": "Diode",
+   "terminals": 2,
+   "prefix": "D"
+  },
+  {
+   "id": "led",
+   "label": "LED",
+   "schemdraw": "LED",
+   "terminals": 2,
+   "prefix": "LED"
+  },
+  {
+   "id": "zener",
+   "label": "Zener diode",
+   "schemdraw": "Zener",
+   "terminals": 2,
+   "prefix": "DZ"
+  },
+  {
+   "id": "vsource",
+   "label": "Voltage source",
+   "schemdraw": "SourceV",
+   "terminals": 2,
+   "prefix": "V"
+  },
+  {
+   "id": "isource",
+   "label": "Current source",
+   "schemdraw": "SourceI",
+   "terminals": 2,
+   "prefix": "I"
+  },
+  {
+   "id": "vsource_ac",
+   "label": "AC source",
+   "schemdraw": "SourceSin",
+   "terminals": 2,
+   "prefix": "VAC"
+  },
+  {
+   "id": "battery",
+   "label": "Battery",
+   "schemdraw": "Battery",
+   "terminals": 2,
+   "prefix": "B"
+  },
+  {
+   "id": "switch",
+   "label": "Switch",
+   "schemdraw": "Switch",
+   "terminals": 2,
+   "prefix": "SW"
+  },
+  {
+   "id": "lamp",
+   "label": "Lamp",
+   "schemdraw": "Lamp",
+   "terminals": 2,
+   "prefix": "LP"
+  },
+  {
+   "id": "npn",
+   "label": "NPN transistor",
+   "schemdraw": "BjtNpn",
+   "terminals": 3,
+   "prefix": "Q",
+   "anchors": [
+    "base",
+    "collector",
+    "emitter"
+   ]
+  },
+  {
+   "id": "pnp",
+   "label": "PNP transistor",
+   "schemdraw": "BjtPnp",
+   "terminals": 3,
+   "prefix": "QP",
+   "anchors": [
+    "base",
+    "collector",
+    "emitter"
+   ]
+  },
+  {
+   "id": "nmos",
+   "label": "N-MOSFET",
+   "schemdraw": "NFet",
+   "terminals": 3,
+   "prefix": "M",
+   "anchors": [
+    "gate",
+    "drain",
+    "source"
+   ]
+  },
+  {
+   "id": "opamp",
+   "label": "Op-amp",
+   "schemdraw": "Opamp",
+   "terminals": 3,
+   "prefix": "U",
+   "anchors": [
+    "in1",
+    "in2",
+    "out"
+   ]
+  },
+  {
+   "id": "ground",
+   "label": "Ground",
+   "schemdraw": "Ground",
+   "terminals": 1,
+   "prefix": "GND"
+  },
+  {
+   "id": "junction",
+   "label": "Junction dot",
+   "schemdraw": "Dot",
+   "terminals": 1,
+   "prefix": ""
+  },
+  {
+   "id": "wire",
+   "label": "Wire",
+   "schemdraw": "Line",
+   "terminals": 2,
+   "prefix": ""
+  }
+ ],
+ "line_identities": [
+  "wire",
+  "axis-x",
+  "axis-y",
+  "tick",
+  "grid",
+  "fraction-bar",
+  "vinculum",
+  "arrow-shaft",
+  "curve",
+  "line"
+ ]
+}

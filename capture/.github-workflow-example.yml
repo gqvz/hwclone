@@ -1,0 +1,37 @@
+# Copy to <repo root>/.github/workflows/capture-pages.yml to deploy the capture app to GitHub Pages.
+# The app imports ../shared/*.json at build time, so build from the monorepo checkout.
+name: Deploy capture app to GitHub Pages
+on:
+  push:
+    branches: [main]
+    paths: ['capture/**', 'shared/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: capture/package-lock.json }
+      - run: npm ci
+        working-directory: capture
+      - run: npm test
+        working-directory: capture
+      - run: npm run build   # base './' so any Pages sub-path works
+        working-directory: capture
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: capture/dist }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deployment.outputs.page_url }}' }
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

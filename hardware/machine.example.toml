@@ -1,0 +1,32 @@
+# hwclone MachineConfig: default build (CoreXY, TMC2208, SG90/MG90S servo pen lift).
+# Machine space = GRBL work coords after homing: origin at front-left, X right, Y away from you.
+name = "hwclone-corexy-servo"
+accel_mm_s2 = 800.0          # must be <= GRBL $120/$121
+
+[bed]
+width_mm = 230.0             # $130
+height_mm = 320.0            # $131
+
+[page]
+# Machine coords of the A4 page's top-left corner. A4 is 210x297: 10 mm left margin,
+# (320-297)/2 = 11.5 mm front/back margin -> top edge at y = 308.5.
+origin_mm = [10.0, 308.5]
+flip_x = false
+flip_y = true                # page y runs down, machine y runs up
+
+[pen]
+variant = "servo"
+# Templates: {s} servo value, {z} Z mm, {f} Z feed, {dwell_s} settle seconds.
+# Servo fork maps M3 S<n> to a 50 Hz pulse; calibrate S with patterns/servo_sweep.gcode.
+up_gcode = "M3 S{s}"
+down_gcode = "M3 S{s}"
+settle_ms = 150
+servo_s_up = 100
+servo_s_down = 400
+
+[feed]                       # mm/min
+draw_min = 600
+draw_max = 4500
+draw_default = 2100
+travel = 9000
+use_g0 = true

@@ -1,0 +1,464 @@
+"""PageModel -> InkDocument: route units to handwriting sources and fit them to the page."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from hwclone.realize import fit, procedural
+from hwclone.realize.realism import RealismParams, apply_fatigue, apply_layout_realism
+from hwclone.types import (
+    InkDocument,
+    InkPage,
+    LineStyler,
+    PageModel,
+    PenStroke,
+    StyleStats,
+    Unit,
+    UnitSource,
+    WordSynth,
+)
+
+log = logging.getLogger(__name__)
+
+MIN_STYLE_MM = 3.0  # strokes shorter than this are never line-styled
+MIN_STYLE_SYMBOL_MM = 8.0  # ... nor glyph strokes (letters, digits, small operators) below this
+
+
+# ----------------------------------------------------------------------------- config / resources
+@dataclass
+class RealizeConfig:
+    bias: float = 0.6
+    mode: str = "normal"
+    realism: bool = True
+    seed: int = 0
+    pen_width_mm: float = 0.45
+    speed_from_stats: bool = True
+
+
+@dataclass
+class Resources:
+    word_synth: WordSynth
+    units: UnitSource | None = None
+    line_styler: LineStyler | None = None
+    stats: StyleStats = field(default_factory=StyleStats)
+
+    @classmethod
+    def default(cls) -> Resources:
+        from hwclone.model.linestyle import LineStyle
+        from hwclone.model.word_synth import HersheyWordSynth
+
+        return cls(HersheyWordSynth(), None, LineStyle.default(), StyleStats())
+
+    @classmethod
+    def load(cls, model_dir: str | Path) -> Resources:
+        """Load whatever exists in ``model_dir``; missing/broken parts fall back to defaults."""
+        d = Path(model_dir)
+        res = cls.default()
+        ck = d / "synthesis.pt"
+        if ck.exists():
+            try:
+                from hwclone.model.train import load_checkpoint
+                from hwclone.model.word_synth import ModelWordSynth
+
+                res.word_synth = ModelWordSynth(load_checkpoint(ck))
+            except Exception as e:  # pragma: no cover - depends on checkpoint
+                warnings.warn(f"could not load {ck}: {e}; using Hershey fallback", stacklevel=2)
+        for name in ("bank.npz", "bank.json"):
+            if (d / name).exists():
+                try:
+                    from hwclone.model.bank import UnitBank
+
+                    res.units = UnitBank.load(d / name)
+                    break
+                except Exception as e:  # pragma: no cover
+                    warnings.warn(f"could not load {name}: {e}", stacklevel=2)
+        if (d / "linestyle.json").exists():
+            try:
+                from hwclone.model.linestyle import LineStyle
+
+                res.line_styler = LineStyle.load(d / "linestyle.json")
+            except Exception as e:  # pragma: no cover
+                warnings.warn(f"could not load linestyle.json: {e}", stacklevel=2)
+        if (d / "style_stats.json").exists():
+            try:
+                res.stats = StyleStats.load(d / "style_stats.json")
+            except Exception as e:  # pragma: no cover
+                warnings.warn(f"could not load style_stats.json: {e}", stacklevel=2)
+        return res
+
+
+# ------------------------------------------------------------------ fallbacks (patchable)
+_FONTS: dict[str, object] = {}
+
+
+def _font(name: str):
+    if name not in _FONTS:
+        from hwclone.synth.hershey import HersheyFont
+
+        _FONTS[name] = HersheyFont(name)
+    return _FONTS[name]
+
+
+def _hershey_glyph(ch: str) -> list[np.ndarray] | None:
+    """Hershey glyph for ``ch`` (ASCII via futural, Greek via 'greek'), canonical units, or None."""
+    try:
+        if len(ch) != 1 or ch.isspace() or (ord(ch) < 127 and ord(ch) <= 32):
+            return None
+        g = _font("futural").glyph(ch)  # HersheyFont handles Greek itself
+    except Exception:
+        return None
+    g = fit.to4(g)
+    return g or None
+
+
+def _hershey_word(text: str, rng: np.random.Generator, mode: str, bias: float) -> list[np.ndarray]:
+    try:
+        from hwclone.model.word_synth import HersheyWordSynth
+
+        return HersheyWordSynth().generate(text, mode=mode, bias=bias, rng=rng)
+    except Exception:
+        return _font("futural").text_strokes(text)
+
+
+def _valid_word(strokes: list[np.ndarray], text: str) -> bool:
+    """Garbage detection for synthesized words."""
+    if not strokes:
+        return False
+    try:
+        allp = np.vstack([s[:, :2] for s in strokes])
+    except Exception:
+        return False
+    if not np.all(np.isfinite(allp)):
+        return False
+    w = np.ptp(allp[:, 0])
+    h = np.ptp(allp[:, 1])
+    n = max(len(text), 1)
+    if w > 3.0 * n + 1 or h > 8.0 or np.abs(allp).max() > 200:
+        return False
+    return not (w + h < 1e-6 and any(c.isalnum() for c in text))
+
+
+# ----------------------------------------------------------------------------- realize
+def _unit_rng(seed: int, page: int, uid: str) -> np.random.Generator:
+    h = int.from_bytes(hashlib.blake2b(f"{page}:{uid}".encode(), digest_size=8).digest(), "big")
+    return np.random.default_rng([abs(int(seed)) & 0xFFFFFFFF, h])
+
+
+class _Ctx:
+    def __init__(self, res: Resources, cfg: RealizeConfig, params: RealismParams):
+        self.res, self.cfg, self.params = res, cfg, params
+        self.fallbacks: dict[str, int] = {}
+        self.prev_word: dict[str, tuple[float, float, float, bool]] = {}
+        self.right_limit = float("inf")
+
+    def note(self, key: str) -> None:
+        self.fallbacks[key] = self.fallbacks.get(key, 0) + 1
+
+    @property
+    def kw(self) -> dict:
+        p = self.params
+        base = p.pen_speed_mm_s if self.cfg.speed_from_stats else StyleStats().pen_speed_mm_s
+        return dict(
+            base_speed=base,
+            speed_std=p.pen_speed_std_mm_s,
+            has_pressure=p.has_pressure,
+            pressure_mean=p.pressure_mean,
+        )
+
+
+def realize(
+    page_model: PageModel, resources: Resources, cfg: RealizeConfig | None = None
+) -> InkDocument:
+    """Turn a PageModel into pen strokes. Deterministic for a given ``cfg.seed``."""
+    cfg = cfg or RealizeConfig()
+    params = RealismParams.from_stats(resources.stats, cfg.mode)
+    rng = np.random.default_rng(cfg.seed)
+    ctx = _Ctx(resources, cfg, params)
+
+    pages = [apply_layout_realism(p, params, rng) if cfg.realism else p for p in page_model.pages]
+    total = sum(len(p.units) for p in pages)
+    ordinal = 0
+    out_pages: list[InkPage] = []
+    for pi, page in enumerate(pages):
+        ink = InkPage(page.width_mm, page.height_mm, [], page.ruling)
+        ctx.prev_word = {}
+        ctx.right_limit = max(
+            [u.box.x1 for u in page.units if u.kind == "word"], default=page.width_mm
+        )
+        for u in sorted(page.units, key=lambda u: u.order):
+            urng = _unit_rng(cfg.seed, pi, u.id)
+            try:
+                strokes = _realize_unit(u, urng, ctx)
+            except Exception as e:
+                warnings.warn(f"unit {u.id} ({u.kind} {u.identity!r}) failed: {e}", stacklevel=2)
+                ctx.note("unit_failed")
+                strokes = []
+            if cfg.realism and strokes:
+                prog = ordinal / max(total - 1, 1)
+                strokes = apply_fatigue(strokes, prog, params, urng)
+            ordinal += 1
+            ink.strokes.extend(strokes)
+        out_pages.append(ink)
+    meta = dict(page_model.meta)
+    meta.update(
+        seed=cfg.seed,
+        mode=cfg.mode,
+        realism=cfg.realism,
+        pen_width_mm=cfg.pen_width_mm,
+        fallbacks=dict(ctx.fallbacks),
+    )
+    return InkDocument(out_pages, meta)
+
+
+def _realize_unit(u: Unit, rng: np.random.Generator, ctx: _Ctx) -> list[PenStroke]:
+    if u.kind == "word":
+        if not u.identity.strip():
+            return []
+        return _word(u, rng, ctx)
+    if u.kind == "symbol":
+        out = _symbol(u, rng, ctx)
+        g = u.group or ""
+        if g.startswith("text") and out:
+            r = max(float(np.max(ps.points[:, 0])) for ps in out)
+            ctx.prev_word[g] = (u.box.x, r, u.box.x1, False)
+        return out
+    if u.kind == "component":
+        return _component(u, rng, ctx)
+    if u.kind in ("line", "curve"):
+        if u.path is None or len(u.path) < 2:
+            return []
+        return _style(fit.to4([np.asarray(u.path, float)[:, :2]]), u, rng, ctx, kind=u.kind)
+    return []
+
+
+def _pen(arrs: list[np.ndarray], u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
+    return [fit.make_pen(a, u.id, rng=rng, **ctx.kw) for a in arrs if len(a)]
+
+
+def _style(
+    arrs: list[np.ndarray],
+    u: Unit,
+    rng,
+    ctx: _Ctx,
+    kind: str | None = None,
+    min_len: float = MIN_STYLE_MM,
+) -> list[PenStroke]:
+    """Pass ideal page-space geometry through the LineStyler.
+
+    Strokes shorter than ``min_len`` mm stay as they are: wobble/overshoot/hooks are tuned for
+    long lines and mangle glyph-sized strokes."""
+    styler = ctx.res.line_styler
+    out: list[PenStroke] = []
+    for a in arrs:
+        pts = a[:, :2]
+        length = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()) if len(pts) > 1 else 0.0
+        if styler is None or length < min_len or len(pts) < 2:
+            out.extend(_pen([a], u, rng, ctx))
+            continue
+        k = kind or ("line" if len(pts) <= 2 else "curve")
+        for ps in styler.render(pts, rng=rng, kind=k):
+            out.append(fit.complete_pen(ps, u.id, rng=rng, **ctx.kw))
+    return out
+
+
+def _xh(u: Unit, ctx: _Ctx) -> float:
+    return float(u.attrs.get("x_height_mm") or ctx.params.x_height_mm)
+
+
+def _baseline(u: Unit) -> float:
+    return u.baseline_y if u.baseline_y is not None else u.box.y + 0.75 * u.box.h
+
+
+def _context(u: Unit, ctx: _Ctx) -> dict[str, str]:
+    c = {str(k): str(v) for k, v in (u.attrs.get("context") or {}).items()}
+    c.setdefault("mode", ctx.cfg.mode)
+    return c
+
+
+def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
+    cfg = ctx.cfg
+    strokes = None
+    try:
+        strokes = fit.to4(
+            ctx.res.word_synth.generate(u.identity, mode=cfg.mode, bias=cfg.bias, rng=rng)
+        )
+        if not _valid_word(strokes, u.identity):
+            strokes = None
+    except Exception as e:  # SynthesisFailed or anything else
+        log.debug("word synth failed for %r: %s", u.identity, e)
+        strokes = None
+    if strokes is None:
+        ctx.note("word_hershey")
+        try:
+            strokes = fit.to4(_hershey_word(u.identity, rng, cfg.mode, cfg.bias))
+        except Exception:
+            strokes = []
+        if not strokes:
+            ctx.note("word_failed")
+            return []
+    page = fit.fit_text(
+        strokes,
+        x0=u.box.x,
+        baseline_y=_baseline(u),
+        x_height_mm=_xh(u, ctx),
+        box_w=u.box.w,
+        slant_rad=float(u.attrs.get("slant_rad", 0.0)),
+    )
+    page = _enforce_gap(page, u, ctx)
+    return _pen(page, u, rng, ctx)
+
+
+def _enforce_gap(page: list[np.ndarray], u: Unit, ctx: _Ctx) -> list[np.ndarray]:
+    """Normalise the ink gap between consecutive words of a text line.
+
+    Layout widths come from bank/default metrics and need not match the drawn ink (Hershey
+    fallback, learned words), so layout gaps can vanish or double. After a word, the left ink
+    edge is placed at ``prev_right + clip(layout_gap, 0.8, 1.5) * word_gap`` (word gap scaled by
+    this line's x-height); after a non-word unit (inline symbol) only the minimum applies.
+    If the word then leaves the text area it is compressed in x (not below 70 %)."""
+    g = u.group or ""
+    if not g.startswith("text"):
+        return page
+    prev = ctx.prev_word.get(g)
+    left = min(float(a[:, 0].min()) for a in page)
+    right = max(float(a[:, 0].max()) for a in page)
+    if prev is not None and u.box.x >= prev[0]:
+        wg = ctx.params.word_gap_mm * _xh(u, ctx) / max(ctx.params.x_height_mm, 1e-6)
+        lay = u.box.x - prev[2]
+        # previous unit was a word and nothing (e.g. inline math) sits between them in the
+        # layout: follow the layout gap within sane limits
+        adjacent = prev[3] and lay <= 2.5 * wg
+        if adjacent:
+            gap = float(np.clip(lay, 0.8 * wg, 1.5 * wg))
+            target = prev[1] + gap
+        else:
+            target = prev[1] + 0.7 * wg
+        if left < target or (adjacent and left != target):
+            dx = target - left
+            for a in page:
+                a[:, 0] += dx
+            left, right = left + dx, right + dx
+            if right > ctx.right_limit and right > left:
+                f = max((ctx.right_limit - left) / (right - left), 0.7)
+                for a in page:
+                    a[:, 0] = left + (a[:, 0] - left) * f
+                right = left + (right - left) * f
+    ctx.prev_word[g] = (u.box.x, right, u.box.x1, True)
+    return page
+
+
+def _symbol(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
+    ch = u.identity
+    strokes, styled = None, False
+    src = ctx.res.units
+    if src is not None:
+        try:
+            kinds = ["symbol"]
+            if len(ch) == 1 and ch.isascii() and ch.isalnum():
+                kinds.append("char")  # D-20: single letters/digits may only exist as char variants
+            for kind in kinds:
+                # D-57: the char fallback may only use tag-derived variants
+                kw: dict = {"require": {"origin": "tag"}} if kind == "char" else {}
+                try:
+                    ok = src.has(ch, kind, **kw)
+                except TypeError:  # source without `require` support
+                    ok, kw = src.has(ch, kind), {}
+                if ok:
+                    strokes = fit.to4(
+                        src.sample(ch, kind, context=_context(u, ctx), rng=rng, **kw) or []
+                    )
+                    if strokes:
+                        break
+        except Exception as e:
+            log.debug("bank symbol %r failed: %s", ch, e)
+            strokes = None
+    if not strokes:
+        strokes, styled = fit.to4(_hershey_glyph(ch) or []), True
+    if not strokes:
+        strokes = fit.to4(procedural.symbol_strokes(ch) or [])
+    if not strokes:
+        ctx.note("symbol_box")
+        warnings.warn(f"no glyph for symbol {ch!r}; drawing a box", stacklevel=2)
+        strokes = fit.to4(procedural.box_strokes())
+    elif styled:
+        ctx.note("symbol_fallback")
+    if u.attrs.get("fit") == "box" or (ch == "•" and "x_height_mm" not in u.attrs):
+        page = fit.fit_box(strokes, u.box)
+    else:
+        page = fit.fit_symbol(
+            strokes,
+            u.box,
+            x_height_mm=_xh(u, ctx),
+            baseline_y=_baseline(u),
+            slant_rad=float(u.attrs.get("slant_rad", 0.0)),
+        )
+    return (
+        _style(page, u, rng, ctx, min_len=MIN_STYLE_SYMBOL_MM)
+        if styled
+        else _pen(page, u, rng, ctx)
+    )
+
+
+def _component(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
+    ident = u.identity
+    two = procedural.is_two_terminal(ident)
+    multi = ident in procedural.MULTI_TERMINAL
+    if not (two or multi):
+        ctx.note("component_unknown")
+        warnings.warn(f"unknown component {ident!r}; drawing a box", stacklevel=2)
+        page = fit.fit_box(fit.to4(procedural.box_strokes()), u.box)
+        return _style(page, u, rng, ctx)
+
+    learned = None
+    src = ctx.res.units
+    if src is not None:
+        try:
+            if src.has(ident, "component"):
+                learned = fit.to4(
+                    src.sample(ident, "component", context=_context(u, ctx), rng=rng) or []
+                )
+        except Exception as e:
+            log.debug("bank component %r failed: %s", ident, e)
+    box = u.box
+    if two:
+        canon = learned or fit.to4(procedural.two_terminal(ident))
+        a = u.attrs
+        start = tuple(a["start"]) if a.get("start") is not None else (box.x, box.y + box.h / 2)
+        end = tuple(a["end"]) if a.get("end") is not None else (box.x1, box.y + box.h / 2)
+        page = fit.place_two_terminal(canon, start, end)
+    else:
+        proc, frame, anchors = procedural.multi_terminal(ident)
+        proc4 = fit.to4(proc)
+        if learned:
+            # squeeze the recorded drawing into the procedural drawing's bounding box so that the
+            # documented anchors remain valid
+            px0, py0, px1, py1 = fit.bbox(proc4)
+            lx0, ly0, lx1, ly1 = fit.bbox(learned)
+            sx = (px1 - px0) / max(lx1 - lx0, 1e-6)
+            sy = (py1 - py0) / max(ly1 - ly0, 1e-6)
+            canon = []
+            for s in learned:
+                b = s.copy()
+                b[:, 0] = px0 + (s[:, 0] - lx0) * sx
+                b[:, 1] = py0 + (s[:, 1] - ly0) * sy
+                canon.append(b)
+        else:
+            canon = proc4
+        page = fit.place_multi(
+            canon,
+            frame,
+            anchors,
+            box,
+            float(u.attrs.get("rotation_deg", 0.0) or 0.0),
+            u.attrs.get("anchors"),
+        )
+    if learned:
+        return _pen(page, u, rng, ctx)
+    ctx.note("component_procedural")
+    return _style(page, u, rng, ctx)

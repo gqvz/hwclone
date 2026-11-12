@@ -1,0 +1,31 @@
+# hwclone MachineConfig: Z-axis pen lift variant (stock GRBL 1.1h, T8 leadscrew + spring pen holder).
+# Z is up-positive; Z0 = pen tip just touching paper at zero spring compression.
+name = "hwclone-corexy-zaxis"
+accel_mm_s2 = 800.0
+
+[bed]
+width_mm = 230.0
+height_mm = 320.0
+
+[page]
+origin_mm = [10.0, 308.5]
+flip_x = false
+flip_y = true
+
+[pen]
+variant = "zaxis"
+up_gcode = "G0 Z{z}"
+down_gcode = "G1 Z{z} F{f}"
+settle_ms = 60
+z_up = 3.0                   # mm above contact
+z_down_min = 0.0             # pressure 0 -> just touching
+z_down_max = -1.5            # pressure 1 -> 1.5 mm into the spring (spring ~0.2-0.3 N/mm: see calibration.md)
+z_follow_pressure = false    # true: per-point Z moves (G1 X Y Z)
+z_feed = 600
+
+[feed]
+draw_min = 600
+draw_max = 4500
+draw_default = 2100
+travel = 9000
+use_g0 = true

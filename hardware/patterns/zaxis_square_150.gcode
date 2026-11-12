@@ -1,0 +1,29 @@
+; 150 mm square + diagonals: measure sides (150) and diagonals (212.13)
+; machine hwclone-corexy-zaxis
+G21
+G90
+G17
+G0 Z3
+G4 P0.06
+G0 X40 Y248.5
+G1 Z0 F600
+G4 P0.06
+G1 X190 Y248.5 F1500
+G1 X190 Y98.5
+G1 X40 Y98.5
+G1 X40 Y248.5
+G0 Z3
+G4 P0.06
+G1 Z0 F600
+G4 P0.06
+G1 X190 Y98.5 F1500
+G0 Z3
+G4 P0.06
+G0 X190 Y248.5
+G1 Z0 F600
+G4 P0.06
+G1 X40 Y98.5 F1500
+G0 Z3
+G4 P0.06
+G0 X0 Y0
+M2

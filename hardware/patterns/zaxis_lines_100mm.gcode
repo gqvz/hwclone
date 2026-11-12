@@ -1,0 +1,21 @@
+; 100 mm lines: measure and correct steps/mm
+; machine hwclone-corexy-zaxis
+G21
+G90
+G17
+G0 Z3
+G4 P0.06
+G0 X50 Y268.5
+G1 Z0 F600
+G4 P0.06
+G1 X150 Y268.5 F1500
+G0 Z3
+G4 P0.06
+G0 X50 Y248.5
+G1 Z0 F600
+G4 P0.06
+G1 X50 Y148.5 F1500
+G0 Z3
+G4 P0.06
+G0 X0 Y0
+M2

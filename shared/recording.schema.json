@@ -1,0 +1,607 @@
+{
+  "$defs": {
+    "CanvasInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "width_px": {
+          "title": "Width Px",
+          "type": "number"
+        },
+        "height_px": {
+          "title": "Height Px",
+          "type": "number"
+        },
+        "line_spacing_px": {
+          "description": "Distance between ruled lines",
+          "title": "Line Spacing Px",
+          "type": "number"
+        },
+        "first_line_y_px": {
+          "description": "y of the first ruled (base)line",
+          "title": "First Line Y Px",
+          "type": "number"
+        },
+        "margin_left_px": {
+          "default": 0.0,
+          "title": "Margin Left Px",
+          "type": "number"
+        }
+      },
+      "required": [
+        "width_px",
+        "height_px",
+        "line_spacing_px",
+        "first_line_y_px"
+      ],
+      "title": "CanvasInfo",
+      "type": "object"
+    },
+    "DeviceInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "user_agent": {
+          "title": "User Agent",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Free text device model, e.g. 'Galaxy Tab S6 Lite'",
+          "title": "Model"
+        },
+        "screen_w_px": {
+          "title": "Screen W Px",
+          "type": "number"
+        },
+        "screen_h_px": {
+          "title": "Screen H Px",
+          "type": "number"
+        },
+        "device_pixel_ratio": {
+          "title": "Device Pixel Ratio",
+          "type": "number"
+        },
+        "px_per_mm": {
+          "default": 3.7795275590551185,
+          "description": "CSS px per mm, from in-app credit-card calibration",
+          "exclusiveMinimum": 0,
+          "title": "Px Per Mm",
+          "type": "number"
+        },
+        "calibrated": {
+          "default": false,
+          "title": "Calibrated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_agent",
+        "screen_w_px",
+        "screen_h_px",
+        "device_pixel_ratio"
+      ],
+      "title": "DeviceInfo",
+      "type": "object"
+    },
+    "DiagramComponent": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "vocab component id",
+          "title": "Type",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "DiagramComponent",
+      "type": "object"
+    },
+    "DiagramSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "circuit",
+            "graph"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "instructions": {
+          "title": "Instructions",
+          "type": "string"
+        },
+        "components": {
+          "items": {
+            "$ref": "#/$defs/DiagramComponent"
+          },
+          "title": "Components",
+          "type": "array"
+        },
+        "netlist": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Circuit DSL (PLAN.md §4) when applicable",
+          "title": "Netlist"
+        },
+        "elements": {
+          "description": "Graph elements e.g. 'axes','curve:sin','ticks','labels'",
+          "items": {
+            "type": "string"
+          },
+          "title": "Elements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "instructions"
+      ],
+      "title": "DiagramSpec",
+      "type": "object"
+    },
+    "PalmRejection": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_contact_px": {
+          "default": 30.0,
+          "description": "Touch-type pointers whose width or height exceed this are ignored",
+          "title": "Max Contact Px",
+          "type": "number"
+        }
+      },
+      "title": "PalmRejection",
+      "type": "object"
+    },
+    "Prompt": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "description": "What the user was asked to write (display text)",
+          "title": "Text",
+          "type": "string"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Prose: the line breaks the user was asked to follow",
+          "title": "Lines"
+        },
+        "latex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latex"
+        },
+        "symbols": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Symbol drill identities, in order",
+          "title": "Symbols"
+        },
+        "diagram": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiagramSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "enum": [
+            "wikipedia",
+            "offline",
+            "generator",
+            "curated",
+            "user",
+            "synthetic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        }
+      },
+      "required": [
+        "text",
+        "source"
+      ],
+      "title": "Prompt",
+      "type": "object"
+    },
+    "Sample": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "ISO 8601",
+          "title": "Created At",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "prose",
+            "math",
+            "symbols",
+            "diagram",
+            "free"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "status": {
+          "default": "ok",
+          "enum": [
+            "ok",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/Prompt"
+        },
+        "transcript": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Free mode: what the user typed afterwards",
+          "title": "Transcript"
+        },
+        "strokes": {
+          "items": {
+            "$ref": "#/$defs/Stroke"
+          },
+          "title": "Strokes",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/Tag"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "created_at",
+        "kind",
+        "prompt"
+      ],
+      "title": "Sample",
+      "type": "object"
+    },
+    "Session": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "started_at": {
+          "description": "ISO 8601",
+          "title": "Started At",
+          "type": "string"
+        },
+        "writer_id": {
+          "default": "me",
+          "title": "Writer Id",
+          "type": "string"
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceInfo"
+        },
+        "stylus": {
+          "enum": [
+            "passive_capacitive",
+            "active_pen",
+            "finger",
+            "mouse",
+            "other"
+          ],
+          "title": "Stylus",
+          "type": "string"
+        },
+        "posture": {
+          "enum": [
+            "desk",
+            "lap",
+            "handheld",
+            "standing",
+            "other"
+          ],
+          "title": "Posture",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "neat",
+            "normal",
+            "rushed"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "palm_rejection": {
+          "$ref": "#/$defs/PalmRejection"
+        },
+        "canvas": {
+          "$ref": "#/$defs/CanvasInfo"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "samples": {
+          "items": {
+            "$ref": "#/$defs/Sample"
+          },
+          "title": "Samples",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "started_at",
+        "device",
+        "stylus",
+        "posture",
+        "mode",
+        "canvas"
+      ],
+      "title": "Session",
+      "type": "object"
+    },
+    "Stroke": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Index of the stroke within the sample, in drawing order",
+          "title": "Id",
+          "type": "integer"
+        },
+        "pointer_type": {
+          "enum": [
+            "pen",
+            "touch",
+            "mouse"
+          ],
+          "title": "Pointer Type",
+          "type": "string"
+        },
+        "points": {
+          "description": "[x_px, y_px, t_ms, pressure]; t_ms relative to sample start; pressure 0..1",
+          "items": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Points",
+          "type": "array"
+        },
+        "pressure_reported": {
+          "default": false,
+          "description": "True if pressure varied during the stroke (real pressure sensor)",
+          "title": "Pressure Reported",
+          "type": "boolean"
+        },
+        "contact_w_px": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max PointerEvent.width seen",
+          "title": "Contact W Px"
+        },
+        "contact_h_px": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max PointerEvent.height seen",
+          "title": "Contact H Px"
+        }
+      },
+      "required": [
+        "id",
+        "pointer_type",
+        "points"
+      ],
+      "title": "Stroke",
+      "type": "object"
+    },
+    "Tag": {
+      "additionalProperties": false,
+      "properties": {
+        "unit_type": {
+          "enum": [
+            "char",
+            "word",
+            "symbol",
+            "component",
+            "line",
+            "curve",
+            "label"
+          ],
+          "title": "Unit Type",
+          "type": "string"
+        },
+        "identity": {
+          "description": "Symbol: Unicode char from shared/vocab.json; component: vocab component id; char/word/label: the text; line/curve: free description like 'axis-x', 'wire', 'sine'",
+          "title": "Identity",
+          "type": "string"
+        },
+        "stroke_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Stroke Ids",
+          "type": "array"
+        },
+        "attrs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "e.g. orientation=h|v, context=subscript|superscript|inline|display, terminals='x1,y1;x2,y2' (px) for components",
+          "title": "Attrs",
+          "type": "object"
+        }
+      },
+      "required": [
+        "unit_type",
+        "identity",
+        "stroke_ids"
+      ],
+      "title": "Tag",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "exported_at": {
+      "description": "ISO 8601",
+      "title": "Exported At",
+      "type": "string"
+    },
+    "app_version": {
+      "title": "App Version",
+      "type": "string"
+    },
+    "sessions": {
+      "items": {
+        "$ref": "#/$defs/Session"
+      },
+      "title": "Sessions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "exported_at",
+    "app_version",
+    "sessions"
+  ],
+  "title": "HwcloneExport",
+  "type": "object",
+  "$id": "https://hwclone.local/recording.schema.json",
+  "x-schema-version": "1.0.0"
+}

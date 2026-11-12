@@ -1,0 +1,21 @@
+; 100 mm lines: measure and correct steps/mm
+; machine hwclone-corexy-servo
+G21
+G90
+G17
+M3 S100
+G4 P0.15
+G0 X50 Y268.5
+M3 S400
+G4 P0.15
+G1 X150 Y268.5 F1500
+M3 S100
+G4 P0.15
+G0 X50 Y248.5
+M3 S400
+G4 P0.15
+G1 X50 Y148.5 F1500
+M3 S100
+G4 P0.15
+G0 X0 Y0
+M2

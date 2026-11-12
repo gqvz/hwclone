@@ -1,0 +1,119 @@
+## Your role: orchestrator, not implementer
+- You are the orchestrator. You do NOT write implementation code yourself. Delegate all coding, test writing, and documentation to subagents running **Sonnet 5.5** (set the subagent model to `sonnet`).
+- You own only the high-leverage work:
+  - Writing `PLAN.md`: architecture, module boundaries, data schemas, and the exact interfaces (function signatures, file formats, CLI contracts) between modules.
+  - Important decisions (model architecture, hardware choices, schema changes, cross-module trade-offs), recorded in `DECISIONS.md`.
+  - Breaking work into well-scoped tasks, dispatching them, reviewing results, and resolving conflicts.
+- Workflow:
+  1. Write `PLAN.md` and the shared schema/interface definitions yourself first, so parallel agents build against a fixed contract.
+  2. Dispatch independent modules to parallel subagents (e.g. capture app, data pipeline, model, layout, realize/render, plotter software, hardware docs, synthetic data generator). Give each agent: its scope, the relevant parts of PLAN.md, the interfaces it must implement or consume, files it may touch, and its definition of done.
+  3. Review each agent's output against the plan. Send fixes back to the same agent rather than editing code yourself.
+  4. Once all modules exist, dispatch a test/integration agent to run the full suite and fix failures. Route fixes that cross module boundaries through you.
+- Agents must not change shared interfaces on their own. If an agent needs a change, it reports back, and you decide and update PLAN.md.
+- Keep your own context lean: read summaries and diffs, not entire files, unless a decision needs it.
+
+# Project: Handwriting Clone (text, math, circuits, graphs → my handwriting → PDF or pen plotter)
+
+You are building the entire system end to end. Work autonomously and do as much as possible before any human intervention is needed. Do not stop to ask questions. When something is ambiguous, pick the most reasonable option, record it in `DECISIONS.md`, and keep going. Write all modules first, then run automated tests at the end. Tests must use synthetic data only and need no human, hardware, or real handwriting data.
+
+## Goal
+I write on a tablet. The system learns my handwriting from those recordings. I then give it a document containing prose, LaTeX math, circuit diagrams, and simple graphs, and it outputs either:
+1. a PDF that looks like I handwrote and drew it, or
+2. G-code for an Arduino pen plotter that physically writes and draws it in my hand.
+
+## Hard constraints
+- English only.
+- Input device: Samsung Android tablet with a passive capacitive touch stylus. No pressure (or fake constant pressure), coarse tip, no palm rejection. Design for this, but support real pressure if a better pen is used later.
+- No handwriting data exists yet. Everything must work with synthetic data now and with real recordings later.
+- Pretraining corpus: IAM-OnDB (online strokes). Downloading it needs registration, which is a human step. Write the loader and leave download instructions.
+- Plotter: Arduino-based. You design the electronics, firmware configuration, and control software (details below).
+
+## Repo layout (monorepo)
+```
+capture/    # tablet recording web app (TypeScript, Vite, static, deployable to GitHub Pages/Vercel)
+hwclone/    # Python package (uv, Python 3.11+, typed, ruff, pytest)
+  schema/   # versioned recording schema + validation
+  data/     # loading exports, cleaning, line splitting, resampling, normalization, offsets format
+  align/    # character/symbol alignment
+  model/    # stroke models (PyTorch)
+  layout/   # document parser + layout engines (text, math, circuits, plots)
+  realize/  # turns layout units into my strokes + page-level realism layer
+  render/   # PDF + SVG preview backends
+  plotter/  # G-code generation, simulator, serial sender
+  cli.py
+hardware/   # BOM, wiring, GRBL config, mechanical notes, calibration procedure
+docs/
+tests/
+```
+
+## 1. capture/ — recording web app
+- Full-screen ruled canvas. Pointer Events with `getCoalescedEvents`. Record per point `[x, y, t_ms, pressure]`, per stroke `pointerType`. One active stroke at a time. Palm-rejection heuristic: ignore touches wider than a threshold; toggleable. Drop strokes on `pointercancel`.
+- Undo stroke, clear, skip, save & next.
+- Storage in IndexedDB, plus a JSON export button. Request persistent storage. Versioned schema shared with `hwclone/schema` (generate a JSON Schema from one source of truth).
+- Session metadata: date, device, stylus type, posture, and "neat / normal / rushed" mode.
+- Prompt modes:
+  - **Prose**: random Wikipedia excerpts via the REST random-summary endpoint, chunked into 1–3 sentences. Fetch several candidates and choose by coverage score (see below). Ship an offline fallback bank.
+  - **Math**: show KaTeX-rendered formulas and store the LaTeX. Sources: a random formula generator (fractions, integrals, sums, limits, matrices, sub/superscripts, Greek, vectors, derivatives) plus a curated list.
+  - **Symbols**: drills of Greek letters, operators, arrows, brackets, digits, punctuation, units, and circuit/math notation. Store the symbol identity.
+  - **Diagrams**: instruction prompts for graphs (axes, curves, ticks, labels) and circuits (resistor, capacitor, inductor, diode, transistor, op-amp, sources, ground, wires, junctions). Store a structured description.
+  - **Free mode**: write anything, then type the transcript.
+- **Tap-to-tag** after each math or diagram sample: select strokes and assign them to a symbol or component, so per-unit stroke groups exist.
+- **Coverage engine**: track letter bigrams plus word-start (`^a`) and word-end (`a$`) contexts, symbol counts, and component counts. Pick the next prompt to maximize uncovered contexts up to a target repetition count. Show progress.
+
+## 2. hwclone/data + align
+- Load exports and validate them. Split pages into lines by y-clustering. Resample evenly, deslant, normalize height, and convert to `(dx, dy, pen_up)` offsets (IAM-OnDB-compatible). Handle the missing-pressure case.
+- Alignment: map strokes to characters for prose using the trained synthesis model's attention window, with a fallback heuristic based on pen lifts and x-position. Use tags for math and diagrams.
+- IAM-OnDB loader.
+
+## 3. hwclone/model
+- Graves-style synthesis model in PyTorch: LSTM stack, Gaussian attention window over characters, mixture-density output, bias (neatness) parameter, and priming with my samples. Training loop, checkpoints, IAM-OnDB pretraining script, and fine-tuning script on my data. Conditioning on session mode (neat/rushed).
+- **Unit bank**: per symbol and per component, store all my tagged variants with context. Retrieval and blending; optional light augmentation.
+- **Line-style model**: fit statistics of how I draw straight lines and curves (wobble spectrum, overshoot, end hooks, speed profile, segment breaks). Apply them to ideal geometry.
+- Everything must run on CPU with tiny configs for tests.
+
+## 4. hwclone/layout
+- Input document format: Markdown-like text, `$...$` and `$$...$$` math, fenced ```circuit``` blocks (simple netlist DSL, e.g. `R1 a b 10k; C1 b gnd; V1 a gnd 5V`), and fenced ```plot``` blocks (e.g. `y = sin(x); x: 0..2*pi; xlabel: t; ylabel: V`).
+- Text: line wrapping and word boxes.
+- Math: use MathJax SVG output through a Node subprocess to get per-glyph positions and identities. Map them to units.
+- Circuits: use schemdraw for placement. Extract components and wires as units.
+- Plots: generate axes, ticks, labels, and sampled curve polylines.
+- Output: a page model containing a list of units (type, identity, target box or path).
+
+## 5. hwclone/realize + render
+- Words go through the synthesis model; symbols and components through the bank; lines and curves through the line-style model. Fit each result to its target box.
+- Page realism layer: baseline drift, slant variation, spacing variation, slight misalignment, and fatigue over long pages. Parameters come from my recording statistics, with defaults when no data exists.
+- Single output representation: pen-down polylines in millimetres, with optional pressure and speed.
+- Backends: vector PDF with pressure-to-width (reportlab or cairo), optional ruled/plain paper backgrounds, and an SVG preview.
+
+## 6. Plotter: hardware, firmware, software
+Design and document all of this in `hardware/`:
+- **Mechanics**: choose and justify XY gantry vs CoreXY, aiming for A4 area. NEMA17 steppers, GT2 belts/pulleys, linear rails or rods.
+- **Electronics**: Arduino Uno + CNC Shield V3, stepper drivers (justify A4988 vs DRV8825 vs TMC2208), power supply, endstops, wiring diagram and pinout tables.
+- **Pen lift**: support two variants. (a) A servo, which needs a GRBL fork with 50 Hz servo PWM: research and pick one, and document flashing. (b) A Z-axis stepper with a spring-loaded pen holder, which allows pressure-like depth variation. Make pen up/down commands configurable per variant.
+- **GRBL settings**: steps/mm calculations, acceleration, max rates, soft limits, homing. Provide a `$`-settings file.
+- **Calibration procedure**: steps/mm, pen-down height or angle, squareness, backlash.
+
+Software (`hwclone/plotter`):
+- G-code generator with mm coordinates, pen up/down macros, settle dwells, and feed rates derived from my recorded writing speed (clamped to machine limits). Keep my natural stroke order; only optimize travel between words or units. Page origin and margins. Machine bounds check.
+- Simulator that parses G-code, renders the toolpath to SVG/PNG, and estimates plot time.
+- Serial sender (pyserial) using GRBL's character-counting streaming protocol, with status polling, pause/resume/abort, alarm handling, and a dry-run mode.
+
+## 7. CLI
+- `hwclone train ...`
+- `hwclone render doc.md --pdf out.pdf`
+- `hwclone plot doc.md --gcode out.gcode [--preview out.svg]`
+- `hwclone send out.gcode --port /dev/ttyUSB0`
+- `hwclone stats exports/*.json` (coverage report)
+
+## 8. Synthetic data and tests
+- Build a synthetic handwriting generator: a Hershey single-stroke font plus jitter and context variants that emits data in the exact capture schema. Use it to test the full pipeline: capture JSON → data → tiny model train (a few steps) → layout → realize → PDF and G-code → simulator.
+- Unit tests per module, plus G-code tests for bounds and pen-state correctness.
+- Only after all code is written, run the full test suite and fix failures.
+
+## Process
+1. First write `PLAN.md` with the architecture, data flow, and interfaces between modules.
+2. Implement every module (no stubs where a real implementation is feasible), keeping `DECISIONS.md` updated.
+3. Run tests and fix them.
+4. Write `HUMAN_TODO.md`: exactly what I must do, in order (deploy capture app, record data with target counts, register for and download IAM-OnDB, buy parts from BOM, assemble, flash firmware, calibrate, train, first plot). Include expected time per step.
+5. Write a README with a quickstart.
+6. Finish with a summary of what works, what's untested without real data or hardware, and known risks.
