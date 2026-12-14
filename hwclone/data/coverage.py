@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hwclone.data.gates import allow_full_sample, allow_tag, is_photo_import
 from hwclone.schema import Export, shared_dir
 
 _WORD = re.compile(r"[A-Za-z]+")
@@ -193,20 +194,29 @@ def coverage_report(
             for sample in session.samples:
                 if sample.status != "ok" or not sample.strokes:
                     continue
+                if is_photo_import(sample):
+                    continue
                 rep.n_samples += 1
-                if sample.kind == "prose" and sample.prompt.source_ref != "photo-import":
+                if allow_full_sample(sample) and sample.kind == "prose":
                     ctx.update(contexts_for_text(sample.prompt.text))
-                elif sample.kind == "free" and sample.transcript:
+                elif allow_full_sample(sample) and sample.kind == "free" and sample.transcript:
                     ctx.update(contexts_for_text(sample.transcript))
                 tagged = False
                 for tag in sample.tags:
+                    if not allow_tag(sample, tag):
+                        continue
                     if tag.unit_type == "symbol":
                         sym[tag.identity] += 1
                         tagged = True
                     elif tag.unit_type == "component":
                         comp[tag.identity] += 1
                         tagged = True
-                if sample.kind == "symbols" and not tagged and sample.prompt.symbols:
+                if (
+                    allow_full_sample(sample)
+                    and sample.kind == "symbols"
+                    and not tagged
+                    and sample.prompt.symbols
+                ):
                     sym.update(sample.prompt.symbols)
     rep.context_counts = dict(ctx)
     rep.symbol_counts = dict(sym)

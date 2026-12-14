@@ -1,16 +1,41 @@
-# hwclone
+# hwclone Studio · v3
 
 Learn your own handwriting from tablet recordings, then write documents in it: as a vector **PDF/SVG**, or as
 **G-code for an Arduino/GRBL pen plotter** that draws it on real paper with a real pen.
 
-Documents are Markdown with four extras: prose, LaTeX math (`$..$`, `$$..$$`), circuit diagrams (` ```circuit `)
-and function plots (` ```plot `). Everything works with **zero real data** (Hershey single-stroke fallback + a
-synthetic-data generator); quality improves as you record and train.
+Documents support Markdown prose, LaTeX math, circuits, plots and labelled vector drawings.
+
+## Linux Studio
+
+Install Rust stable, [uv](https://docs.astral.sh/uv/), and the Linux build dependencies
+for GPUI (including a C/C++ toolchain, pkg-config, fontconfig, xkbcommon and Wayland/X11).
+Use a Vulkan-capable graphics driver and a desktop portal for the file picker.
+From the repository root:
+
+```bash
+uv sync --extra saber
+cargo run --locked --manifest-path desktop/Cargo.toml -j 3
+```
+
+Set a writer name, choose **Import Saber**, and open a native note. Paste the exact
+prompt, one line per written line. Blank text imports unlabelled ink; **Local OCR**
+is optional. You can also start directly in Review as writer `me`:
+
+```bash
+desktop/target/debug/hwclone-studio notes.sba prompt.json
+```
+
+Check the stroke groups, approve correct ones, then use **Generate → Build & render**.
+Studio builds a writer-specific bank, fits line style and reports how many recorded
+words the document used. Unseen words can use the built-in font. Neural fine-tuning
+is a separate CLI workflow. Photos are only for side-by-side visual comparison.
+
+See [Recording and review](docs/capture.md) for diagrams, Intuos setup, storage and testing.
 
 ## Architecture
 
 ```
- tablet ──capture app──► export JSON (shared/recording.schema.json)
+ Saber / evdev ──GPUI Studio──► export JSON (shared/recording.schema.json)
                               │
                  hwclone.schema.load_export  (pydantic validation)
                               │
@@ -35,7 +60,7 @@ Full contract: [PLAN.md](PLAN.md). Design decisions: [DECISIONS.md](DECISIONS.md
 
 | Path | What |
 |---|---|
-| `capture/` | Vite + TypeScript tablet recording app (static site) |
+| `desktop/`, `hwclone/studio.py` | Native GPUI frontend and local Python worker |
 | `hwclone/schema`, `data`, `align` | Export validation, cleaning, line splitting, normalisation, stats, coverage, IAM-OnDB loader, alignment |
 | `hwclone/model` | Graves-style synthesis network, training, unit bank, line style |
 | `hwclone/layout` | Markdown/DSL parser, MathJax (Node) math layout, circuit and plot layout, page flow |
@@ -47,12 +72,12 @@ Full contract: [PLAN.md](PLAN.md). Design decisions: [DECISIONS.md](DECISIONS.md
 | `shared/` | `recording.schema.json`, `vocab.json` (116 symbols, 20 components), `coverage_targets.json` (364 prose contexts) |
 | `docs/` | Per-module documentation ([index](docs/index.md)) |
 | `examples/` | `demo.md`, `short.md` |
-| `tests/` | pytest suite (synthetic data only, CPU) |
+| `tests/` | pytest suite, including optional native-note fixtures |
 | [HUMAN_TODO.md](HUMAN_TODO.md) | The ordered list of things only you can do (record, train, build) |
 
 ## Quickstart (works today, no real data)
 
-Requirements: [uv](https://docs.astral.sh/uv/), Node.js >= 18 (for MathJax and the capture app).
+CLI requirements: [uv](https://docs.astral.sh/uv/), Node.js >= 18 for MathJax.
 
 ```bash
 uv sync                                          # Python env (CPU PyTorch), editable install
@@ -89,16 +114,6 @@ uv run hwclone render examples/short.md --pdf out/short_model.pdf --model-dir ru
 A tiny model trained for a few steps produces scribbles; this only proves the pipeline. `--model-dir` holds
 `synthesis.pt` (optional), `bank.npz`/`bank.json`, `linestyle.json`, `style_stats.json`; anything missing falls
 back to Hershey / default style.
-
-### Capture app (dev server)
-
-```bash
-cd capture
-npm install
-npm run dev        # http://localhost:5173, also served on your LAN (vite --host) for the tablet
-```
-
-Deployment and usage: [capture/README.md](capture/README.md).
 
 ### Import handwritten notes from Saber
 
@@ -140,8 +155,8 @@ when available. Saber stores no per-point timestamps in the supported archive fo
 ### Tests
 
 ```bash
-uv run pytest            # ~260 tests, ~20 s, CPU, synthetic data only (Node tests skip without MathJax)
-cd capture && npm test   # vitest
+uv run --extra saber pytest
+cargo test --locked --manifest-path desktop/Cargo.toml
 ```
 
 ## Document DSL

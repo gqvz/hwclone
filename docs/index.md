@@ -7,19 +7,13 @@ Top level: [README](../README.md) (quickstart, DSL, CLI), [HUMAN_TODO](../HUMAN_
 
 | Doc | Contents |
 |---|---|
-| [capture.md](capture.md) | Capture app module architecture (recorder, canvas, coverage, prompts, tagging, store, export) |
+| [capture.md](capture.md) | Native Studio, Saber, tablet input, prompts, review, drawing guides and storage |
 | [data.md](data.md) | Data pipeline: schema loading, cleaning, line splitting, normalisation, stats, coverage, alignment; IAM-OnDB layout and download steps |
 | [model.md](model.md) | Synthesis network, training/fine-tuning, unit bank, line style; pretraining hyperparameters and timings |
 | [layout.md](layout.md) | Parser, MathJax math layout, circuit and plot layout, page flow |
 | [realize_render.md](realize_render.md) | Layout to pen strokes (routing, fitting, speed/pressure, realism) and PDF/SVG rendering |
 | [plotter.md](plotter.md) | Machine config, G-code generation, simulator, GRBL sender |
 | [synth_cli.md](synth_cli.md) | Synthetic data generator and CLI usage |
-
-## Capture app
-
-| Doc | Contents |
-|---|---|
-| [../capture/README.md](../capture/README.md) | Develop, deploy (GitHub Pages / Vercel), how to record, tips for passive styli |
 
 ## Hardware
 

@@ -293,7 +293,7 @@ def _classify(
         y_center = 0.5 * (tile.y0 + tile.y1)
         # an isolated mark far from the rest of the line (page number, spill-over)
         if (
-            min(left_gap, right_gap) > max(8.0 * geo.gap, 4.0 * geo.width)
+            n > 1 and min(left_gap, right_gap) > max(8.0 * geo.gap, 4.0 * geo.width)
             and tile.width < 3.0 * geo.width
         ):
             stray.add(i)

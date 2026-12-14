@@ -2,7 +2,7 @@
 
 Supported: ATX headings, paragraphs (soft line breaks joined), list items (one paragraph each),
 inline ``$...$`` math (``\\$`` is a literal dollar), display ``$$...$$`` (may span lines),
-fenced ```circuit / ```plot blocks, ``---pagebreak---`` / ``\\newpage``.
+fenced ```circuit / ```plot / ```drawing blocks, ``---pagebreak---`` / ``\\newpage``.
 ``**bold**``, ``*em*`` and inline backticks are stripped: handwriting has no bold.
 """
 
@@ -52,11 +52,16 @@ class PlotBlock:
 
 
 @dataclass
+class DrawingBlock:
+    src: str
+
+
+@dataclass
 class PageBreak:
     pass
 
 
-Block = Heading | Paragraph | MathBlock | CircuitBlock | PlotBlock | PageBreak
+Block = Heading | Paragraph | MathBlock | CircuitBlock | PlotBlock | DrawingBlock | PageBreak
 
 
 @dataclass
@@ -156,6 +161,8 @@ def parse_document(text: str) -> Document:
                 blocks.append(CircuitBlock(src))
             elif lang == "plot":
                 blocks.append(PlotBlock(src))
+            elif lang == "drawing":
+                blocks.append(DrawingBlock(src))
             elif src.strip():
                 blocks.append(Paragraph([TextRun(" ".join(s.strip() for s in body if s.strip()))]))
             continue

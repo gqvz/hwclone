@@ -196,6 +196,25 @@ def test_units_from_tags_symbol_in_text_line_and_component():
     assert abs(w.strokes[0][-1, 1]) < 1e-9
 
 
+def test_v3_tag_gates_exclude_photo_pending_and_unapproved_import_tag():
+    d = make_export(["hello world"], kind="math")
+    sample = d["sessions"][0]["samples"][0]
+    sample["tags"] = [
+        {"unit_type": "symbol", "identity": "a", "stroke_ids": [0]},
+        {"unit_type": "symbol", "identity": "b", "stroke_ids": [1],
+         "attrs": {"review": "pending"}},
+    ]
+    exp = load_export(d)
+    s, session = exp.sessions[0].samples[0], exp.sessions[0]
+    assert [u.identity for u in units_from_tags(s, session)] == ["a"]
+    s.prompt.source_ref = "saber-import"
+    assert units_from_tags(s, session) == []
+    s.tags[0].attrs["review"] = "approved"
+    assert [u.identity for u in units_from_tags(s, session)] == ["a"]
+    s.prompt.source_ref = "photo-import"
+    assert units_from_tags(s, session) == []
+
+
 def test_units_from_tags_drill_symbol_height_and_bbox_component():
     d = make_export(["x"], kind="symbols")
     sample = d["sessions"][0]["samples"][0]

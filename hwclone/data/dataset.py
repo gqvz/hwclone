@@ -11,6 +11,7 @@ from torch.utils.data import Dataset
 
 from hwclone.data.alphabet_compat import get_alphabet
 from hwclone.data.clean import clean_sample
+from hwclone.data.gates import allow_full_sample
 from hwclone.data.lines import assign_text, split_lines
 from hwclone.data.normalize import normalize_line
 from hwclone.data.offsets import strokes_to_offsets
@@ -34,8 +35,7 @@ def build_line_samples(
             for sample in session.samples:
                 if sample.kind not in include or sample.status != "ok":
                     continue
-                if sample.prompt.source_ref == "photo-import":
-                    # Photo paths have inferred ordering and may cover only tagged portions.
+                if not allow_full_sample(sample):
                     continue
                 if sample.kind == "free":
                     text = sample.transcript or ""

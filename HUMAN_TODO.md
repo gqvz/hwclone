@@ -7,7 +7,7 @@ soldering iron. Do them in order. Time estimates are for one person; "wall" incl
 
 | # | Step | Hands-on | Wall |
 |---|---|---|---|
-| 1 | Deploy capture app, set up tablet, calibrate | 1 h | 1 h |
+| 1 | Set up Studio and import a native note | 1 h | 1 h |
 | 2 | Record data (about 36 short sessions) | 12-14 h | 2-3 weeks |
 | 3 | Check coverage (repeat with step 2) | 0.2 h | |
 | 4 | Register for IAM-OnDB, download | 0.5 h | a few days (approval; unverified) |
@@ -29,77 +29,26 @@ fused 24 V supply and never touch the mains side powered. Never connect or disco
 
 ---
 
-## 1. Deploy the capture app and calibrate the tablet
+## 1. Set up Studio
 
-**Goal:** the capture app runs over https on the Samsung tablet, installed to the home screen, with `px_per_mm` calibrated.
+Follow [Studio setup](README.md#linux-studio) and the [recording guide](docs/capture.md).
+Use a separate writer ID for practice with a mouse. Check the original note against the
+review screen before collecting a large batch. Keep backups of the native notes and library.
 
-1. Push this repo to GitHub, then either:
-   * **GitHub Pages:** `mkdir -p .github/workflows && cp capture/.github-workflow-example.yml .github/workflows/capture-pages.yml`, commit, push, then repo Settings, Pages, Source = "GitHub Actions". Wait for the workflow. The site is at `https://<user>.github.io/<repo>/`.
-   * **Vercel:** import the repo, Root Directory `capture`, enable "Include source files outside of the Root Directory" (needed for `../shared`). `capture/vercel.json` sets build/output.
-2. On the tablet open the URL in Chrome, menu, "Add to Home screen" / "Install app".
-3. On the Home screen of the app: fill in device model, stylus, posture, notes. Tap **Calibrate screen**, lay a credit card (85.6 mm wide) on the display and match the on-screen bar to its width. Save.
-4. Check that "persistent storage" is shown (https required); otherwise export more often.
-5. Do a 2-minute test: write one prose prompt, **Save & next**, then **Export JSON** and open the file on your computer; run `uv run hwclone stats path/to/export.json`.
+## 2. Record and review
 
-**Time:** about 1 h. **Done when:** the exported test file loads in `hwclone stats` without errors and shows plausible `x_height_mm` (about 2.5-5 mm).
-
-## 2. Record data
-
-**Goal:** enough varied samples to cover the targets below. Record in **short sessions of 15-20 minutes** (fatigue
-changes your handwriting and that corrupts the style); about 36 sessions over 2-3 weeks. Rest your hand off the
-screen or keep palm rejection on; write at your normal size on the ruled lines; copy prose line breaks exactly.
-Tag math and diagrams **immediately after writing** them (tagging screen: tap or lasso strokes, pick identity, Assign).
-The prompt mode "auto" rotates prompts by coverage need, so you mostly just follow it.
-
-Targets (counts from `shared/vocab.json` and `shared/coverage_targets.json`):
-
-| Category | Target | Estimated amount | Time |
-|---|---|---|---|
-| **Prose** | >= 90 % of the 364 contexts at 3 repetitions | see estimate below: about 120-170 prompts, about 400-500 lines | 3-4.5 h |
-| **Symbols** | each of 116 vocab symbols x3 = 348 symbol instances | drills of 4-8 symbols each, biased to what is missing: about 90-110 drills | 2.5-3 h |
-| **Math lines** (extra symbol context) | optional but useful: symbols in real equations | about 40 | 1.5 h |
-| **Components** | each of 20 components x5 = 100 instances | covered by the circuit diagrams below, plus a few component drills if short | (included) |
-| **Diagrams** | about 25 circuits (about 4 components each, gives roughly 100 component instances) + 20 graphs | 45 diagrams | 3-4 h |
-| **Free mode** | 10 free-writing pages (your own text, then type the transcript) | 10 | 1-1.5 h |
-
-**Prose estimate (be explicit):** the offline bank has 323 original passages averaging 83 characters (about 2.9
-lines at 38 chars) and each touches about 60 of the 364 target contexts. I simulated the app's selection by
-greedily picking the passages that add the most missing contexts: 90 % at 3 repetitions was reached after **68
-prompts (197 lines)** at best; picking passages in random order needed **about 165 prompts (about 480 lines)**.
-The real app scores 5 candidates per prompt (Wikipedia chunks up to 220 characters, longer than the offline bank), which sits between
-the two, so plan for **100-170 prompts, roughly 400-500 lines**, and stop when `hwclone stats` says contexts
->= 90 %. The last few percent are rare bigrams (`^k`, `az`, `cy`); do not chase them.
-
-**Mode split across all sessions** (the model takes a writing mode: neat/normal/rushed):
-
-| Mode | Prose | Everything else |
-|---|---|---|
-| normal | 50 % | 70 % (symbols, math, diagrams, free) |
-| neat | 25 % | 20 % |
-| rushed | 25 % | 10 % |
-
-Set the mode in session metadata on the Home screen (changing it starts a new session automatically).
-
-**Suggested schedule (about 36 x 20 min):** 12 prose sessions, 5 symbol sessions, 2 math, 10 diagram sessions
-(circuits and graphs alternate), 3 free-mode, 4 to top up what `stats` reports missing.
-
-**Backups:** at the end of every day press **Export JSON**, save to `exports/` on your computer, and copy that folder
-to a second place (cloud drive or another disk). Browsers can evict IndexedDB. Never delete a tablet session until the
-export is backed up.
-
-**Total:** about 12-14 h hands-on (including tagging overhead). **Done when:** step 3 passes.
+Start with prompted English prose in Saber. Mix neat, normal and rushed samples using the
+sidebar setting before import. Review groups individually on mixed pages. Verify full prose
+only when all the ink on a page corresponds to the complete transcript. Use dedicated pages
+for math, symbol sets and drawing guides. Generate a short document using known words and
+compare the recorded-word count with the expected count before recording more.
 
 ## 3. Check coverage
 
-```bash
-uv run hwclone stats exports/*.json
-```
-
-Read the three rows: `contexts`, `symbols`, `components` (coverage %), plus the lists of missing items. The style
-statistics block also shows `x_height_mm`, `pen_speed_mm_s`, `word_gap_mm`.
-
-**Time:** minutes, after every few sessions. **Done when:** contexts >= 90 %, symbols and components at (or very close
-to) 100 %, and `n_samples` matches what you recorded. Otherwise record the listed missing items and re-run.
+Copy just the chosen writer’s reviewed `notes/<id>/ink.json` files to `exports/` with
+unique filenames. Run `.venv/bin/hwclone stats exports/*.json` and target missing contexts,
+symbols and components in later sessions. The remaining training steps are optional for
+bank-based generation. Neural training requires verified prose lines.
 
 ## 4. Register for IAM-OnDB
 

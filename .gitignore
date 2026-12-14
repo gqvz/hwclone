@@ -12,5 +12,5 @@ out/
 data/iam/
 out/
 exports/
-capture/dist/
+desktop/target/
 *.egg-info/

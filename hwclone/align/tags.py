@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from hwclone.data.clean import clean_strokes_by_id
+from hwclone.data.gates import allow_tag, is_photo_import
 from hwclone.data.lines import split_lines
 from hwclone.data.normalize import estimate_baseline_and_xheight
 from hwclone.schema import Sample, Session, Tag
@@ -110,6 +111,8 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
     reported. Tags whose strokes were all discarded are skipped.
     """
     ppm = session.device.px_per_mm
+    if is_photo_import(sample):
+        return []
     cleaned = clean_strokes_by_id(sample, session)
     if not cleaned:
         return []
@@ -117,6 +120,8 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
     drill = sample.kind == "symbols"
     tag_strokes: list[tuple[int, Tag, list[np.ndarray]]] = []
     for k, tag in enumerate(sample.tags):
+        if not allow_tag(sample, tag):
+            continue
         ss = [cleaned[i] for i in tag.stroke_ids if i in cleaned]
         if ss:
             tag_strokes.append((k, tag, ss))

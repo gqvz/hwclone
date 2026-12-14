@@ -349,6 +349,10 @@ def train_bank(
     out: Annotated[Path, typer.Option(help="Model directory to write into.")],
 ) -> None:
     """Build the unit bank, line style and style statistics from recordings."""
+    build_recording_bank(exports, out)
+
+
+def build_recording_bank(exports: list[Path], out: Path) -> None:
     from hwclone.align.prose import align_heuristic, extract_units
     from hwclone.align.tags import units_from_tags
     from hwclone.data.dataset import build_line_samples
@@ -376,7 +380,7 @@ def train_bank(
             log.warning("line %r skipped: %s", line.text[:20], err)
     typer.echo(f"units: {n_tag} from tags, {len(units) - n_tag} from prose alignment")
     if not units:
-        raise _fail("no units could be extracted (is the export empty?)")
+        raise ValueError("no units could be extracted (is the export empty?)")
     bank = build_bank(units)
     path = bank.save(out / "bank.npz")
     typer.echo(f"bank: {path}")

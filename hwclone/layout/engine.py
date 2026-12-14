@@ -9,10 +9,12 @@ from dataclasses import dataclass, field
 from hwclone.layout._geom import transform_units
 from hwclone.layout.circuit import layout_circuit
 from hwclone.layout.config import LayoutConfig
+from hwclone.layout.drawing import layout_drawing
 from hwclone.layout.math import MathLayout, render_latex_batch
 from hwclone.layout.parser import (
     CircuitBlock,
     Document,
+    DrawingBlock,
     Heading,
     MathBlock,
     MathRun,
@@ -81,7 +83,7 @@ class _Flow:
         self.pages: list[Page] = []
         self.line = 0
         self.counter = 0
-        self.groups = {"text": 0, "math": 0, "circuit": 0, "plot": 0}
+        self.groups = {"text": 0, "math": 0, "circuit": 0, "plot": 0, "drawing": 0}
         self.new_page()
 
     def new_page(self) -> None:
@@ -224,6 +226,9 @@ def layout_document(
         elif isinstance(b, PlotBlock):
             u, w, h = layout_plot(b.src, cfg, metrics)
             figure(u, w, h, "plot")
+        elif isinstance(b, DrawingBlock):
+            u, w, h = layout_drawing(b.src, cfg, metrics)
+            figure(u, w, h, "drawing")
 
     return PageModel(fl.pages, {"x_height_mm": xh, "line_spacing_mm": ls, "n_pages": len(fl.pages)})
 

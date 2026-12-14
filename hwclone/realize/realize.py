@@ -16,6 +16,7 @@ from hwclone.types import (
     InkDocument,
     InkPage,
     LineStyler,
+    ModeT,
     PageModel,
     PenStroke,
     StyleStats,
@@ -34,7 +35,7 @@ MIN_STYLE_SYMBOL_MM = 8.0  # ... nor glyph strokes (letters, digits, small opera
 @dataclass
 class RealizeConfig:
     bias: float = 0.6
-    mode: str = "normal"
+    mode: ModeT = "normal"
     realism: bool = True
     seed: int = 0
     pen_width_mm: float = 0.45
@@ -117,7 +118,9 @@ def _hershey_glyph(ch: str) -> list[np.ndarray] | None:
     return g or None
 
 
-def _hershey_word(text: str, rng: np.random.Generator, mode: str, bias: float) -> list[np.ndarray]:
+def _hershey_word(
+    text: str, rng: np.random.Generator, mode: ModeT, bias: float
+) -> list[np.ndarray]:
     try:
         from hwclone.model.word_synth import HersheyWordSynth
 
@@ -154,6 +157,7 @@ class _Ctx:
     def __init__(self, res: Resources, cfg: RealizeConfig, params: RealismParams):
         self.res, self.cfg, self.params = res, cfg, params
         self.fallbacks: dict[str, int] = {}
+        self.recorded_words = 0
         self.prev_word: dict[str, tuple[float, float, float, bool]] = {}
         self.right_limit = float("inf")
 
@@ -212,6 +216,7 @@ def realize(
         realism=cfg.realism,
         pen_width_mm=cfg.pen_width_mm,
         fallbacks=dict(ctx.fallbacks),
+        recorded_words=ctx.recorded_words,
     )
     return InkDocument(out_pages, meta)
 
@@ -282,8 +287,32 @@ def _context(u: Unit, ctx: _Ctx) -> dict[str, str]:
 
 
 def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
-    cfg = ctx.cfg
     strokes = None
+    source = ctx.res.units
+    if source is not None and source.has(u.identity, "word"):
+        recorded = source.sample(u.identity, "word", context=_context(u, ctx), rng=rng)
+        if recorded and _valid_word(recorded, u.identity):
+            strokes = fit.to4(recorded)
+            ctx.recorded_words += 1
+    if strokes is None:
+        strokes = _generate_word(u, rng, ctx)
+    if not strokes:
+        return []
+    page = fit.fit_text(
+        strokes,
+        x0=u.box.x,
+        baseline_y=_baseline(u),
+        x_height_mm=_xh(u, ctx),
+        box_w=u.box.w,
+        slant_rad=float(u.attrs.get("slant_rad", 0.0)),
+    )
+    page = _enforce_gap(page, u, ctx)
+    return _pen(page, u, rng, ctx)
+
+
+def _generate_word(u: Unit, rng, ctx: _Ctx) -> list[np.ndarray]:
+    cfg = ctx.cfg
+    strokes: list[np.ndarray] | None
     try:
         strokes = fit.to4(
             ctx.res.word_synth.generate(u.identity, mode=cfg.mode, bias=cfg.bias, rng=rng)
@@ -302,16 +331,7 @@ def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
         if not strokes:
             ctx.note("word_failed")
             return []
-    page = fit.fit_text(
-        strokes,
-        x0=u.box.x,
-        baseline_y=_baseline(u),
-        x_height_mm=_xh(u, ctx),
-        box_w=u.box.w,
-        slant_rad=float(u.attrs.get("slant_rad", 0.0)),
-    )
-    page = _enforce_gap(page, u, ctx)
-    return _pen(page, u, rng, ctx)
+    return strokes
 
 
 def _enforce_gap(page: list[np.ndarray], u: Unit, ctx: _Ctx) -> list[np.ndarray]:

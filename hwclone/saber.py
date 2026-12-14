@@ -10,13 +10,14 @@ neighbouring words.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import struct
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -82,14 +83,42 @@ class HandwritingOCR:
 
 
 def _read_note(path: Path) -> bytes:
-    with ZipFile(path) as archive:
-        try:
-            note = archive.getinfo("main.sbn2")
-        except KeyError as exc:
-            raise ValueError("Saber archive is missing main.sbn2") from exc
-        if note.file_size > MAX_NOTE_BYTES:
+    try:
+        size = path.stat().st_size
+        if size > MAX_NOTE_BYTES:
             raise ValueError("The Saber note exceeds the 64 MiB import limit")
-        return archive.read(note)
+        if path.suffix.lower() == ".sba":
+            with ZipFile(path) as archive:
+                try:
+                    note = archive.getinfo("main.sbn2")
+                except KeyError as exc:
+                    raise ValueError("Saber archive is missing main.sbn2") from exc
+                if note.file_size > MAX_NOTE_BYTES:
+                    raise ValueError("The Saber note exceeds the 64 MiB import limit")
+                return archive.read(note)
+        return path.read_bytes()
+    except (OSError, BadZipFile) as exc:
+        raise ValueError(f"Cannot read Saber file {path}: {exc}") from exc
+
+
+def _decode_note(raw: bytes, path: Path) -> dict:
+    if path.suffix.lower() == ".sbn":
+        try:
+            note = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid legacy Saber JSON in {path}") from exc
+    else:
+        try:
+            from bson import BSON
+        except ImportError as exc:
+            raise RuntimeError("Install Saber dependencies with uv sync --extra saber") from exc
+        try:
+            note = BSON(raw).decode()
+        except Exception as exc:
+            raise ValueError(f"Invalid Saber BSON in {path}: {exc}") from exc
+    if not isinstance(note, dict):
+        raise ValueError("Saber note root must be an object")
+    return note
 
 
 def _read_stroke(stroke_id: int, raw: dict) -> Stroke | None:
@@ -100,12 +129,19 @@ def _read_stroke(stroke_id: int, raw: dict) -> Stroke | None:
     complete_pressure = pressure_enabled
     result = []
     for point in points:
-        if not isinstance(point, bytes) or len(point) not in (8, 12):
+        if isinstance(point, (list, tuple)) and len(point) in (2, 3, 4):
+            values = [float(value) for value in point]
+            x, y = values[:2]
+            pressure = values[2] if pressure_enabled and len(values) >= 3 else None
+        elif isinstance(point, bytes) and len(point) in (8, 12):
+            x, y = struct.unpack_from("<ff", point)
+            pressure = (
+                struct.unpack_from("<f", point, 8)[0]
+                if pressure_enabled and len(point) == 12
+                else None
+            )
+        else:
             raise ValueError(f"Saber stroke {stroke_id + 1} has an unsupported point format")
-        x, y = struct.unpack_from("<ff", point)
-        pressure = (
-            struct.unpack_from("<f", point, 8)[0] if pressure_enabled and len(point) == 12 else None
-        )
         if not all(math.isfinite(value) for value in (x, y)) or (
             pressure is not None and not math.isfinite(pressure)
         ):
@@ -115,8 +151,13 @@ def _read_stroke(stroke_id: int, raw: dict) -> Stroke | None:
         p = min(1.0, max(0.0, pressure)) if pressure is not None else 0.5
         result.append((x, y, 0.0, p))
     return Stroke(
-        id=stroke_id, pointer_type="pen", points=result, pressure_reported=complete_pressure,
-        contact_w_px=None, contact_h_px=None,
+        id=stroke_id,
+        pointer_type="pen",
+        points=result,
+        pressure_reported=complete_pressure,
+        contact_w_px=None,
+        contact_h_px=None,
+        telemetry=None,
     )
 
 
@@ -219,15 +260,10 @@ def import_saber(
     either as one block or as the list of lines they were asked to follow.  When present,
     the text is aligned directly and ``recognize`` is not called for that page.
     """
-    try:
-        from bson import BSON
-    except ImportError as exc:
-        raise RuntimeError("Install Saber dependencies with uv sync --extra saber") from exc
-
     if not math.isfinite(page_width_mm) or page_width_mm <= 0:
         raise ValueError("Page width must be a positive number of millimeters")
     raw_note = _read_note(path)
-    note = BSON(raw_note).decode()
+    note = _decode_note(raw_note, path)
     pages = note.get("z")
     if not isinstance(pages, list):
         raise ValueError("Saber note has no page list")
@@ -238,7 +274,14 @@ def import_saber(
     for index, page in enumerate(pages):
         strokes = []
         text_strokes = []
-        for stroke_id, raw in enumerate(page.get("s") or []):
+        if not isinstance(page, dict):
+            raise ValueError(f"Saber page {index + 1} must be an object")
+        raw_strokes = page.get("s") or []
+        if not isinstance(raw_strokes, list) or len(raw_strokes) > 1_000_000:
+            raise ValueError(f"Saber page {index + 1} has an invalid or excessive stroke list")
+        for stroke_id, raw in enumerate(raw_strokes):
+            if not isinstance(raw, dict):
+                raise ValueError(f"Saber page {index + 1} stroke {stroke_id + 1} must be an object")
             stroke = _read_stroke(stroke_id, raw)
             if stroke is None:
                 continue
@@ -250,8 +293,12 @@ def import_saber(
         width = float(page.get("w") or 1000)
         height = float(page.get("h") or 1400)
         ppm = width / page_width_mm
-        known_text = page_text.get(index + 1) if page_text else None
-        tags, skipped = _tag_words(text_strokes, recognize, text=known_text)
+        known_text = page_text.get(index + 1) if page_text is not None else None
+        tags, skipped = (
+            _tag_words(text_strokes, recognize, text=known_text)
+            if page_text is None or known_text is not None
+            else ([], 0)
+        )
         skipped_lines += skipped
         key = f"hwclone:saber:{file_id}:{index}"
         if isinstance(known_text, list):
@@ -274,6 +321,7 @@ def import_saber(
             id=str(uuid5(NAMESPACE_URL, key + ":sample")),
             created_at=now,
             kind="free",
+            reviewed=False,
             transcript=None,
             prompt=prompt,
             strokes=strokes,
@@ -301,6 +349,7 @@ def import_saber(
                     line_spacing_px=12 * ppm,
                     first_line_y_px=0,
                 ),
+                notes=f"Saber • page {index + 1}",
                 samples=[sample],
             )
         )

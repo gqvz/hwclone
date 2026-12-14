@@ -1,7 +1,6 @@
 """Recording schema — SINGLE SOURCE OF TRUTH (orchestrator-owned contract).
 
-`python -m hwclone.schema.generate` writes `shared/recording.schema.json` from these models; the
-capture app generates its TypeScript types from that JSON Schema.
+`python -m hwclone.schema.generate` writes `shared/recording.schema.json` from these models.
 
 Versioning: semver string in `Export.schema_version`. Minor bumps only add optional fields.
 """
@@ -12,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 SampleKind = Literal["prose", "math", "symbols", "diagram", "free"]
 WritingMode = Literal["neat", "normal", "rushed"]
@@ -61,6 +60,9 @@ class Stroke(_M):
     )
     contact_w_px: float | None = Field(None, description="Max PointerEvent.width seen")
     contact_h_px: float | None = Field(None, description="Max PointerEvent.height seen")
+    telemetry: list[tuple[float, float, float]] | None = Field(
+        None, description="Per-point raw device tilt X, tilt Y and rotation (0 if unsupported)"
+    )
 
 
 class Tag(_M):
@@ -113,6 +115,7 @@ class Sample(_M):
     transcript: str | None = Field(None, description="Free mode: what the user typed afterwards")
     strokes: list[Stroke] = Field(default_factory=list)
     tags: list[Tag] = Field(default_factory=list)
+    reviewed: bool = Field(False, description="Writer verified the complete sample and transcript")
 
 
 class Session(_M):

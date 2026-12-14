@@ -9,6 +9,7 @@ from dataclasses import fields
 import numpy as np
 
 from hwclone.data.clean import clean_sample
+from hwclone.data.gates import allow_full_sample
 from hwclone.data.lines import split_lines, word_groups
 from hwclone.data.normalize import (
     estimate_baseline_and_xheight,
@@ -138,6 +139,8 @@ def compute_style_stats(exports: Iterable[Export]) -> StyleStats:
     for exp in exports:
         for session in exp.sessions:
             for sample in session.samples:
+                if not allow_full_sample(sample):
+                    continue
                 strokes = clean_sample(sample, session)
                 if not strokes:
                     continue

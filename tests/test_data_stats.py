@@ -32,6 +32,41 @@ def test_stats_recover_known_values():
     assert abs(st.per_mode["normal"]["pen_speed_mm_s"] - st.pen_speed_mm_s) < 1e-9
 
 
+def test_stats_exclude_photo_and_unreviewed_imports():
+    photo = make_export()
+    photo["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "photo-import"
+    saber = make_export()
+    saber["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "saber-import"
+    desktop = make_export()
+    desktop["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "desktop-capture"
+    assert compute_style_stats([load_export(photo)]).n_samples == 0
+    assert compute_style_stats([load_export(saber)]).n_samples == 0
+    assert compute_style_stats([load_export(desktop)]).n_samples == 0
+    reviewed = load_export(saber)
+    reviewed.sessions[0].samples[0].reviewed = True
+    assert compute_style_stats([reviewed]).n_samples == 1
+
+
+def test_coverage_v3_source_and_tag_gates(tmp_path):
+    photo = make_export(["hello world"])
+    photo["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "photo-import"
+    assert coverage_report([load_export(photo)], tmp_path / "missing-targets.json").n_samples == 0
+
+    saber = make_export(["hello world"], kind="symbols")
+    sample = saber["sessions"][0]["samples"][0]
+    sample["prompt"]["source_ref"] = "saber-import"
+    sample["tags"] = [
+        {"unit_type": "symbol", "identity": "a", "stroke_ids": [0],
+         "attrs": {"review": "approved"}},
+        {"unit_type": "symbol", "identity": "b", "stroke_ids": [1],
+         "attrs": {"review": "pending"}},
+        {"unit_type": "symbol", "identity": "c", "stroke_ids": [2]},
+    ]
+    report = coverage_report([load_export(saber)], tmp_path / "missing-targets.json")
+    assert report.context_counts == {}
+    assert report.symbol_counts == {"a": 1}
+
+
 def test_stats_per_mode_overrides():
     fast = load_export(make_export(speed_mm_s=60.0, mode="rushed"))
     slow = load_export(make_export(speed_mm_s=20.0, mode="neat"))

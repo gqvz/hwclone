@@ -26,6 +26,21 @@ def test_build_line_samples_prose_and_free():
     assert build_line_samples(exps, include=("diagram",)) == []
 
 
+def test_v3_line_sample_source_gates():
+    photo = make_export(["hello world"])
+    photo["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "photo-import"
+    saber = make_export(["hello world"])
+    saber["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "saber-import"
+    desktop = make_export(["hello world"])
+    desktop["sessions"][0]["samples"][0]["prompt"]["source_ref"] = "desktop-capture"
+    assert build_line_samples([load_export(photo)]) == []
+    assert build_line_samples([load_export(saber)]) == []
+    assert build_line_samples([load_export(desktop)]) == []
+    reviewed = load_export(saber)
+    reviewed.sessions[0].samples[0].reviewed = True
+    assert len(build_line_samples([reviewed])) == 1
+
+
 def test_dataset_collate_shapes_and_masks():
     exps = [load_export(make_export(["hello world", "a longer second line here"]))]
     samples = build_line_samples(exps)
