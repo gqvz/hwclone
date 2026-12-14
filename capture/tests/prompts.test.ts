@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { computeCounts } from '../src/coverage';
 import { mulberry32 } from '../src/rng';
 import { chooseAutoKind, nextPrompt, type PromptContext } from '../src/prompts';
-import { circuitSpec, graphSpec, parseNetlist } from '../src/prompts/diagrams';
+import { circuitSpec, componentPrompt, diagramPrompt, graphSpec, parseNetlist } from '../src/prompts/diagrams';
 import { curatedMath, generateMath, latexToSuggestions, mathPrompt } from '../src/prompts/math';
 import { chunksFromText, cleanText, getProsePrompt, offlineProse } from '../src/prompts/prose';
 import { symbolsPrompt } from '../src/prompts/symbols';
 import { diagramSvg } from '../src/diagramsvg';
+import { suggestionsFor } from '../src/tagging';
 import { targets, vocab } from '../src/vocab';
 
 const mk = (seed = 1): PromptContext => ({ counts: computeCounts([]), targets, vocab, rng: mulberry32(seed) });
@@ -92,6 +93,15 @@ describe('symbols / diagrams / auto', () => {
     }
     const g = graphSpec(ctx.rng);
     expect(diagramSvg(g)).toContain('<path');
+  });
+  it('supports separate graph, circuit, and component drills for photo capture', () => {
+    expect(diagramPrompt(mk(), 'graph').prompt.diagram?.type).toBe('graph');
+    expect(diagramPrompt(mk(), 'circuit').prompt.diagram?.netlist).toBeTruthy();
+    const drill = componentPrompt(mk());
+    const spec = drill.prompt.diagram!;
+    expect(spec.components).toHaveLength(4);
+    expect(diagramSvg(spec)).toContain('<svg');
+    expect(suggestionsFor(drill)).toEqual(spec.components!.map(c => ({ unit_type: 'component', identity: c.type })));
   });
   it('auto picks kinds and nextPrompt works for all modes', async () => {
     const ctx = mk(3);

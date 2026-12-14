@@ -12,6 +12,7 @@ import type { CanvasInfo, PromptMode, Sample, SampleKind, SessionMeta, Tag } fro
 import { targets, vocab } from './vocab';
 import { showCalibration } from './ui/calibrate-view';
 import { btn, download, h, toast } from './ui/dom';
+import { showPhotoView, type PhotoMode } from './ui/photo-view';
 import { renderPrompt } from './ui/prompt-view';
 import { showProgress } from './ui/progress-view';
 import { showTagView } from './ui/tag-view';
@@ -109,6 +110,7 @@ export class App {
         ),
         h('div', { class: 'row' },
           btn('Start writing', () => this.showWrite(), 'primary big'),
+          btn('Capture from photo', () => this.showPhoto(), 'big'),
           btn('Calibrate screen', () => this.showCalibrate()),
           btn('Progress', () => this.showProgress()),
         ),
@@ -122,6 +124,42 @@ export class App {
         h('p', { class: 'hint', text: 'Tip: rest your hand off the screen or leave palm rejection on; write at normal size on the ruled lines.' }),
       ),
     );
+  }
+
+  private photoMode: PhotoMode = 'auto';
+  private lastPhotoKind?: SampleKind;
+
+  private showPhoto(): void {
+    const sessions = new Map<string, SessionMeta>();
+    showPhotoView(this.root, this.ctx(), this.photoMode, this.lastPhotoKind, (mode) => {
+      this.photoMode = mode;
+    }, async (sample, photo, widthMm) => {
+      const pxPerMm = photo.width / widthMm;
+      const info: CanvasInfo = {
+        width_px: photo.width,
+        height_px: photo.height,
+        line_spacing_px: this.settings.line_spacing_mm * pxPerMm,
+        first_line_y_px: 0,
+      };
+      let session = sessions.get(sample.id);
+      if (!session) {
+        session = createSession({
+          ...this.settings,
+          stylus: 'other',
+          px_per_mm: pxPerMm,
+          calibrated: true,
+          palm_enabled: false,
+        }, info, currentEnv());
+        sessions.set(sample.id, session);
+      }
+      await this.store.putSession(session);
+      await this.store.putSample(session.id, sample);
+      this.samples.push(sample);
+      this.counts = computeCounts(this.samples);
+      this.lastPhotoKind = sample.kind;
+      toast('Photo sample saved');
+      this.showPhoto();
+    }, () => this.showHome());
   }
 
   showCalibrate(): void {
@@ -176,20 +214,22 @@ export class App {
     setPalm();
     const updateCounter = () => (counter.textContent = `${this.sessionCount} saved this session`);
     updateCounter();
-    this.root.replaceChildren(
-      h('div', { class: 'screen write' },
-        h('header', { class: 'topbar' }, btn('Menu', () => this.showHome(), 'small'), modeSel, palmBtn, btn('Progress', () => this.showProgress(() => this.showWrite()), 'small'), counter),
-        promptEl, host,
-        h('footer', { class: 'actions' },
-          btn('Undo stroke', () => recorder.undo()),
-          btn('Clear', () => recorder.clear()),
-          btn('Skip', () => void this.finish(recorder, promptEl, 'skip'), 'warn'),
-          btn('Save & next', () => void this.finish(recorder, promptEl, 'save'), 'primary big'),
-        ),
+    const screen = h('div', { class: 'screen write' },
+      h('header', { class: 'topbar' }, btn('Menu', () => this.showHome(), 'small'), modeSel, palmBtn, btn('Progress', () => this.showProgress(() => this.showWrite()), 'small'), counter),
+      promptEl,
+      h('p', { class: 'hint scroll-hint', text: 'Drag with two fingers to scroll.' }),
+      host,
+      h('footer', { class: 'actions' },
+        btn('Undo stroke', () => recorder.undo()),
+        btn('Clear', () => recorder.clear()),
+        btn('Skip', () => void this.finish(recorder, promptEl, 'skip'), 'warn'),
+        btn('Save & next', () => void this.finish(recorder, promptEl, 'save'), 'primary big'),
       ),
     );
+    this.root.replaceChildren(screen);
     this.ink?.destroy();
     const ink = new InkCanvas(host, recorder);
+    ink.scrollContainer = screen;
     this.ink = ink;
     this.writingCanvas = null;
     const prevChange = recorder.onChange;

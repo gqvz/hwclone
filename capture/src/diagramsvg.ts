@@ -185,5 +185,13 @@ export function graphSvg(spec: DiagramSpec): string {
 }
 
 export function diagramSvg(spec: DiagramSpec): string {
-  return spec.type === 'circuit' ? circuitSvg(spec.netlist ?? '') : graphSvg(spec);
+  if (spec.type === 'graph') return graphSvg(spec);
+  if (spec.netlist) return circuitSvg(spec.netlist);
+  const components = (spec.components ?? []).map(({ type }, i) => {
+    const x = i * 90 + 10;
+    if (type === 'ground') return ground(x + 35, 16);
+    if (type === 'junction') return dot(x + 35, 25);
+    return place2(type, x, 25, x + 70, 25, '');
+  });
+  return components.length ? svgWrap(components.length * 90, 50, components.join('')) : '';
 }

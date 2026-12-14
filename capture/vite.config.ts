@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config';
+import { photoTransfer } from './scripts/photo-transfer';
 
 export default defineConfig({
   base: './',
+  plugins: [photoTransfer()],
   server: {
     fs: { allow: ['.', '../shared'] },
   },

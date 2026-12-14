@@ -2,7 +2,7 @@ import { InkCanvas } from '../canvas';
 import { StrokeRecorder } from '../recorder';
 import { assignTag, autoTagSymbols, hitTest, removeTag, strokesInPolygon, suggestionsFor, terminalsAttr, type TagSuggestion } from '../tagging';
 import { vocab } from '../vocab';
-import type { Sample, Tag } from '../types';
+import type { Pt, Sample, Tag } from '../types';
 import { btn, h, toast } from './dom';
 
 const COLORS = ['#1c7ed6', '#2f9e44', '#c2255c', '#e67700', '#7048e8', '#0b7285', '#a61e4d', '#5c940d', '#d9480f', '#364fc7'];
@@ -23,14 +23,18 @@ function paletteItems(): Item[] {
 }
 
 /** Tagging screen. Calls onSave with final tags, or onBack to return to writing. */
-export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Tag[]) => void, onBack: () => void): void {
+export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Tag[]) => void | Promise<void>, onBack: () => void,
+  photo?: HTMLCanvasElement,
+): void {
   let tags: Tag[] = [...(sample.tags ?? [])];
   const strokes = sample.strokes;
-  if (sample.kind === 'symbols' && tags.length === 0 && sample.prompt.symbols) tags = autoTagSymbols(strokes, sample.prompt.symbols);
+  if (!photo && sample.kind === 'symbols' && tags.length === 0 && sample.prompt.symbols) tags = autoTagSymbols(strokes, sample.prompt.symbols);
   const selected = new Set<number>();
-  let mode: 'tap' | 'lasso' | 'terminals' = 'tap';
+  let mode: 'tap' | 'lasso' | 'terminals' | 'split' = 'tap';
   let chosen: { unit_type: Tag['unit_type']; identity: string; context?: string } = { unit_type: 'symbol', identity: '' };
-  const sugg: TagSuggestion[] = suggestionsFor(sample);
+  const sugg: TagSuggestion[] = photo && sample.kind === 'prose'
+    ? (sample.prompt.text.match(/\S+/g) ?? []).map(identity => ({ unit_type: 'word', identity }))
+    : suggestionsFor(sample);
   let nextSugg = 0;
   let fromChip = -1;
   let pendingTerm: { tagIndex: number; pts: [number, number][] } | null = null;
@@ -40,11 +44,45 @@ export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Ta
   const status = h('div', { class: 'status' });
   const ink = new InkCanvas(host, new StrokeRecorder());
   ink.displayStrokes = strokes;
+  ink.photo = photo;
+  if (photo) ink.recorder.palm.enabled = false;
+  if (photo) ink.viewSize = photo;
+  else {
+    let width = 0;
+    let height = 0;
+    for (const stroke of strokes) {
+      for (const [x, y] of stroke.points) {
+        width = Math.max(width, x);
+        height = Math.max(height, y);
+      }
+    }
+    ink.viewSize = { width: width + 20, height: height + 20 };
+  }
+  let nextId = Math.max(-1, ...strokes.map(s => s.id)) + 1;
+
+  const joinSelected = () => {
+    const paths = strokes.filter(s => selected.has(s.id));
+    if (paths.length !== 2) return toast('Select two untagged paths to join');
+    if (tags.some(t => t.stroke_ids.some(id => selected.has(id)))) return toast('Remove the tags before editing these paths');
+    const [a, b] = paths;
+    let best: { gap: number; points: Pt[] } | undefined;
+    for (const first of [a.points, [...a.points].reverse()]) {
+      for (const second of [b.points, [...b.points].reverse()]) {
+        const end = first[first.length - 1];
+        const gap = Math.hypot(end[0] - second[0][0], end[1] - second[0][1]);
+        if (!best || gap < best.gap) best = { gap, points: [...first, ...second] };
+      }
+    }
+    strokes.splice(strokes.indexOf(b), 1);
+    a.points = best!.points;
+    selected.delete(b.id);
+    refresh();
+  };
 
   const refresh = () => {
     const colors = new Map<number, string>();
     tags.forEach((t, i) => t.stroke_ids.forEach((id) => colors.set(id, COLORS[i % COLORS.length])));
-    for (const s of strokes) if (!colors.has(s.id)) colors.set(s.id, '#868e96');
+    for (const s of strokes) if (!colors.has(s.id)) colors.set(s.id, photo ? '#1c7ed6' : '#868e96');
     ink.overlay = { colors, selected, markers: pendingTerm?.pts ?? [], lasso: ink.overlay.lasso };
     ink.render();
     const untagged = strokes.filter((s) => !tags.some((t) => t.stroke_ids.includes(s.id))).length;
@@ -72,7 +110,7 @@ export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Ta
       if (n) choose({ ...n }, nextSugg);
       else chosen = { unit_type: chosen.unit_type, identity: '' };
     }
-    if (chosen.unit_type === 'component' || tags[idx].unit_type === 'component') {
+    if (tags[idx].unit_type === 'component') {
       pendingTerm = { tagIndex: idx, pts: [] };
       mode = 'terminals';
       toast('Optional: tap the two terminal points, or press Skip terminals');
@@ -111,19 +149,54 @@ export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Ta
   };
 
   const modeBtn = (m: 'tap' | 'lasso', label: string) => btn(label, () => { mode = m; pendingTerm = null; refresh(); });
+  let saving = false;
+  const save = btn('Save sample', async () => {
+    if (saving) return;
+    if (photo && !tags.length) return toast('Assign at least one item before saving');
+    saving = true;
+    save.disabled = true;
+    try {
+      await onSave(tags);
+      ink.destroy();
+    } catch (e) {
+      toast('Could not save: ' + (e as Error).message);
+      saving = false;
+      save.disabled = false;
+    }
+  }, 'primary');
   const bar = h('div', { class: 'row tagbar' },
-    btn('Back to writing', onBack),
+    btn(photo ? 'Back to photos' : 'Back to writing', () => {
+      if (saving) return;
+      ink.destroy();
+      onBack();
+    }),
     modeBtn('tap', 'Tap select'), modeBtn('lasso', 'Lasso select'),
+    btn('Zoom in', () => ink.zoomView(1.5)),
+    btn('Zoom out', () => ink.zoomView(1 / 1.5)),
+    btn('Reset view', () => ink.zoomView(1)),
     btn('Clear selection', () => { selected.clear(); refresh(); }),
-    sample.kind === 'symbols' ? btn('Auto-tag', () => { tags = autoTagSymbols(strokes, sample.prompt.symbols ?? []); refresh(); }) : null,
+    photo ? btn('Split at tap', () => {
+      pendingTerm = null;
+      mode = 'split';
+      toast('Tap where you want to split an untagged path');
+      refresh();
+    }) : null,
+    photo ? btn('Join selected', joinSelected) : null,
+    sample.prompt.symbols ? btn('Auto-tag', () => { tags = autoTagSymbols(strokes, sample.prompt.symbols ?? []); refresh(); }) : null,
     btn('Skip terminals', () => { pendingTerm = null; mode = 'tap'; refresh(); }),
-    btn('Save sample', () => { ink.destroy(); onSave(tags); }, 'primary'),
+    save,
   );
 
   let path: [number, number][] = [];
   let down: [number, number] | null = null;
   ink.view = {
     down: (x, y) => { down = [x, y]; path = [[x, y]]; },
+    cancel: () => {
+      down = null;
+      path = [];
+      ink.overlay.lasso = undefined;
+      ink.render();
+    },
     move: (x, y) => {
       path.push([x, y]);
       if (mode === 'lasso') { ink.overlay.lasso = path; ink.render(); }
@@ -131,7 +204,25 @@ export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Ta
     up: (x, y) => {
       ink.overlay.lasso = undefined;
       const moved = down ? Math.hypot(x - down[0], y - down[1]) : 0;
-      if (mode === 'terminals' && pendingTerm) {
+      if (saving) return;
+      const radius = 18 / ink.viewScale;
+      if (mode === 'split') {
+        const id = hitTest(strokes, x, y, radius);
+        const stroke = strokes.find(s => s.id === id);
+        if (!stroke || stroke.points.length < 3) return toast('Tap a path with room to split');
+        if (tags.some(t => t.stroke_ids.includes(stroke.id))) return toast('Remove the tag before splitting this path');
+        let nearest = 0;
+        let distance = Infinity;
+        stroke.points.forEach(([px, py], i) => {
+          const d = Math.hypot(px - x, py - y);
+          if (d < distance) { nearest = i; distance = d; }
+        });
+        if (!nearest || nearest === stroke.points.length - 1) return toast('Tap between the path endpoints');
+        strokes.push({ ...stroke, id: nextId++, points: stroke.points.slice(nearest) });
+        stroke.points = stroke.points.slice(0, nearest + 1);
+        selected.clear();
+        mode = 'tap';
+      } else if (mode === 'terminals' && pendingTerm) {
         pendingTerm.pts.push([x, y]);
         if (pendingTerm.pts.length === 2) {
           const [a, b] = pendingTerm.pts;
@@ -142,13 +233,13 @@ export function showTagView(root: HTMLElement, sample: Sample, onSave: (tags: Ta
       } else if (mode === 'lasso' && path.length > 5 && moved >= 0) {
         for (const id of strokesInPolygon(strokes, path)) selected.add(id);
       } else {
-        const id = hitTest(strokes, x, y);
+        const id = hitTest(strokes, x, y, radius);
         if (id !== null) selected.has(id) ? selected.delete(id) : selected.add(id);
       }
       refresh();
     },
   };
-  root.replaceChildren(h('div', { class: 'screen tagview' }, bar, status, h('div', { class: 'tagmain' }, host, side)));
+  root.replaceChildren(h('div', { class: 'screen tagview' + (photo ? ' photo-tagview' : '') }, bar, status, h('div', { class: 'tagmain' }, host, side)));
   ink.resize();
   refresh();
 }

@@ -100,6 +100,43 @@ npm run dev        # http://localhost:5173, also served on your LAN (vite --host
 
 Deployment and usage: [capture/README.md](capture/README.md).
 
+### Import handwritten notes from Saber
+
+For best results, give the writer the prompt first. Copy one line at a time in Saber,
+leave space between lines, and export a native `.sba` archive. Save the prompt as
+`prompt.json` with one entry per page, starting at 1. Use the symbols as written:
+
+```json
+{"1": ["The distance is zero.", "d(x,y) = 0 ⇔ x = y", "[x ≤ 3]"]}
+```
+
+```bash
+uv run --extra saber hwclone import-saber notes.sba --text prompt.json --out exports/saber-tagged.json
+```
+
+`--text` skips OCR. Line lists preserve boundaries when the detected line count matches;
+otherwise the importer estimates wrapping. Pages omitted from the JSON keep their ink
+without suggestions. Use `≤` or `<=` for one inequality, and `−` for subtraction
+inside an expression (`x-y` is read as a hyphenated word). Use separate pages for
+diagrams, graphs and stacked fractions; the aligner reads left to right.
+
+Without a prompt, the importer runs Microsoft's [TrOCR handwriting model](https://huggingface.co/microsoft/trocr-small-handwritten)
+locally to suggest word labels. The first run downloads the model. For a downloaded checkpoint,
+pass its directory with `--model`. With a CUDA-enabled PyTorch install, pass `--device cuda:0`
+to run recognition on the GPU.
+
+```bash
+uv sync --extra saber
+uv run --extra saber hwclone import-saber notes.sba --out exports/saber-tagged.json
+```
+
+The output is a hwclone recording export. Each word or symbol tag lists the original stroke IDs and is marked
+for review. Check suggested labels and groupings before using the export with `hwclone train bank`.
+The importer leaves lines untagged when it cannot match the recognized text to ink, and preserves
+the strokes for review. It does not assign graph or circuit labels. Native pen pressure is preserved
+when available. Saber stores no per-point timestamps in the supported archive format. Set
+`--page-width-mm` if the note should use a physical width other than 210 mm.
+
 ### Tests
 
 ```bash
@@ -147,6 +184,7 @@ More detail: [docs/layout.md](docs/layout.md).
 
 | Command | Purpose | Main flags |
 |---|---|---|
+| `import-saber NOTE.sba` | Suggest word and symbol tags for Saber strokes | `--out`, `--text`, `--writer-id`, `--page-width-mm`, `--model`, `--device` |
 | `stats EXPORTS...` | Coverage report + writing-style statistics | `--targets` (default `shared/coverage_targets.json`) |
 | `render DOC` | Document to handwritten PDF/SVG | `--pdf`, `--svg`, `--model-dir`, `--paper ruled\|plain\|grid`, `--seed`, `--mode neat\|normal\|rushed`, `--bias` (default 0.6, higher = neater) |
 | `plot DOC` | Document to G-code (+ preview SVG) | `--gcode` (required), `--preview`, `--machine`, `--model-dir`, `--seed`, `--mode`, `--bias`, `--feed-scale`, `--optimize-travel/--no-optimize-travel` |

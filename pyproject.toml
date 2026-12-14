@@ -16,6 +16,13 @@ dependencies = [
   "Hershey-Fonts>=2.1",
 ]
 
+[project.optional-dependencies]
+saber = [
+  "pymongo>=4.10,<5",
+  "transformers>=4.50,<5",
+  "sentencepiece>=0.2,<1",
+]
+
 [project.scripts]
 hwclone = "hwclone.cli:app"
 

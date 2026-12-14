@@ -34,6 +34,9 @@ def build_line_samples(
             for sample in session.samples:
                 if sample.kind not in include or sample.status != "ok":
                     continue
+                if sample.prompt.source_ref == "photo-import":
+                    # Photo paths have inferred ordering and may cover only tagged portions.
+                    continue
                 if sample.kind == "free":
                     text = sample.transcript or ""
                     tl = None

@@ -4,7 +4,7 @@ import { vocab } from '../vocab';
 import type { GeneratedPrompt } from '../prompts';
 import { h } from './dom';
 
-export function renderPrompt(into: HTMLElement, gp: GeneratedPrompt): void {
+export function renderPrompt(into: HTMLElement, gp: GeneratedPrompt, paper = false): void {
   into.replaceChildren();
   const p = gp.prompt;
   const badge = h('span', { class: 'badge', text: gp.kind + (p.source !== 'user' ? ' · ' + p.source : '') });
@@ -12,7 +12,7 @@ export function renderPrompt(into: HTMLElement, gp: GeneratedPrompt): void {
     case 'prose': {
       const lines = h('div', { class: 'plines' });
       (p.lines ?? [p.text]).forEach((l, i) => lines.append(h('div', { class: 'pline' }, h('span', { class: 'ln', text: String(i + 1) }), h('span', { text: l }))));
-      into.append(badge, h('div', { class: 'hint', text: 'Write on the lines below. Copy the line breaks exactly as shown.' }), lines);
+      into.append(badge, h('div', { class: 'hint', text: paper ? 'Copy this text onto paper with the line breaks shown.' : 'Write on the lines below. Copy the line breaks exactly as shown.' }), lines);
       break;
     }
     case 'math': {
@@ -46,7 +46,7 @@ export function renderPrompt(into: HTMLElement, gp: GeneratedPrompt): void {
       break;
     }
     case 'free':
-      into.append(badge, h('div', { class: 'hint', text: p.text }));
+      into.append(badge, h('div', { class: 'hint', text: paper ? 'Write a few words on paper and label the paths you want to keep.' : p.text }));
       break;
   }
 }

@@ -189,16 +189,36 @@ export function graphSpec(rng: Rng): DiagramSpec {
   };
 }
 
-export function diagramPrompt(ctx: PromptContext): GeneratedPrompt {
+export function diagramPrompt(ctx: PromptContext, type?: DiagramSpec['type']): GeneratedPrompt {
   const { rng, counts, targets, vocab } = ctx;
   const circuitNeed = vocab.components.reduce(
     (a, c) => a + Math.max(0, targets.component_repeat_target - (counts.components.get(c.id) ?? 0)),
     0,
   );
-  const spec = rng() < Math.min(0.85, 0.35 + circuitNeed / (vocab.components.length * targets.component_repeat_target)) ? circuitSpec(rng, counts, targets) : graphSpec(rng);
+  const chosen = type ?? (rng() < Math.min(0.85, 0.35 + circuitNeed / (vocab.components.length * targets.component_repeat_target))
+    ? 'circuit' : 'graph');
+  const spec = chosen === 'circuit' ? circuitSpec(rng, counts, targets) : graphSpec(rng);
   return {
     kind: 'diagram',
     prompt: { text: spec.instructions, diagram: spec, source: 'generator', source_ref: null },
+  };
+}
+
+export function componentPrompt(ctx: PromptContext): GeneratedPrompt {
+  const { rng, counts, targets } = ctx;
+  const ids = sampleWeighted(rng, [...TWO_TERM, ...SOURCES, 'ground', 'junction'], 4, needWeight(counts, targets));
+  const instructions = 'Draw each component once, left to right, with a gap between the components.';
+  return {
+    kind: 'diagram',
+    prompt: {
+      text: instructions,
+      source: 'generator',
+      diagram: {
+        type: 'circuit',
+        instructions,
+        components: ids.map(type => ({ type })),
+      },
+    },
   };
 }
 

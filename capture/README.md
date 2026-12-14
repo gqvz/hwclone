@@ -39,3 +39,27 @@ Use https (Pages/Vercel default) so `navigator.storage.persist()` can be granted
 - Write at normal size on the ruled lines (default spacing 12 mm).
 - Rotating the tablet starts a new session automatically (canvas geometry is per session).
 - Unsaved strokes are not persisted; save or skip before closing the tab.
+
+## Capture from paper
+
+On the home screen, choose **Capture from photo** and select a prompt type. Copy the displayed prose, math,
+symbols, circuit, or graph onto paper, then choose **Take photo** or **Choose image**. Use dark ink on
+plain paper and shoot directly overhead with even lighting. Crop the image to a small group of items and enter
+the physical width of the resulting frame in millimeters.
+
+Select **Extract paths**. If the preview paths miss light ink or pick up shadows, go back and adjust the ink
+threshold. Tap or lasso the paths for an item and assign its label, just as in tablet capture. Use **Split at tap**
+or **Join selected** to correct untagged paths. Saving keeps the assigned paths. The photo itself stays in the
+browser for the review and is not included in the JSON export.
+
+Photo samples build the unit bank via `hwclone train bank`. They preserve the shape of the ink with inferred
+paths. Use tablet capture for recorded timing and prose synthesis training.
+
+### Send a phone photo to your laptop
+
+Open the capture server on your laptop using its Wi-Fi address. In **Capture from photo**, choose a prompt
+and select **Upload from phone**. Scan the QR code on a phone on the same Wi-Fi, then take or choose a photo.
+The laptop receives the image automatically. Enter the image width and extract, tag, and save the paths there.
+Keep the phone page open for the next prompt. Uploads are held in the local server's memory until retrieved,
+and the phone link expires after two hours without activity. This feature uses the Vite server and preview
+server. A static deployment supports direct image selection on the device doing the tagging.

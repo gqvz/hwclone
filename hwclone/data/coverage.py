@@ -194,7 +194,7 @@ def coverage_report(
                 if sample.status != "ok" or not sample.strokes:
                     continue
                 rep.n_samples += 1
-                if sample.kind == "prose":
+                if sample.kind == "prose" and sample.prompt.source_ref != "photo-import":
                     ctx.update(contexts_for_text(sample.prompt.text))
                 elif sample.kind == "free" and sample.transcript:
                     ctx.update(contexts_for_text(sample.transcript))

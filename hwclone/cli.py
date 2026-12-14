@@ -6,6 +6,7 @@ Heavy modules are imported lazily inside each command so ``hwclone --help`` alwa
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -157,6 +158,83 @@ def _build_ink(
     n = sum(len(p.strokes) for p in ink.pages)
     typer.echo(f"realized {n} pen strokes")
     return ink, page_model, res
+
+
+# ------------------------------------------------------------------------------ Saber import
+@app.command("import-saber")
+@_guard
+def import_saber_command(
+    note: Annotated[Path, typer.Argument(help="Saber archive (.sba).")],
+    out: Annotated[Path, typer.Option("--out", help="Tagged hwclone JSON export.")],
+    writer_id: Annotated[str, typer.Option(help="Writer ID for this recording.")] = "me",
+    page_width_mm: Annotated[float, typer.Option(help="Physical page width for scaling.")] = 210.0,
+    model: Annotated[
+        str | None, typer.Option(help="Local TrOCR checkpoint directory or model ID.")
+    ] = None,
+    device: Annotated[str, typer.Option(help="OCR device, e.g. cpu or cuda:0.")] = "cpu",
+    text: Annotated[
+        Path | None,
+        typer.Option(
+            "--text",
+            help=(
+                "JSON mapping 1-based page numbers to the prompt text, "
+                "or to a list of prompt lines."
+            ),
+        ),
+    ] = None,
+) -> None:
+    """Import a Saber note and tag handwritten English words and symbols.
+
+    With --text, the supplied prompt is aligned directly and no OCR model is loaded.
+    """
+    from hwclone.saber import TROCR_MODEL, HandwritingOCR, import_saber
+    from hwclone.schema import dump_export
+
+    _need_files([note], "Saber note")
+    if note.resolve() == out.resolve():
+        raise _fail("the output must differ from the original Saber archive")
+    page_text: dict[int, str | list[str]] | None = None
+    if text is not None:
+        _need_files([text], "prompt text")
+        try:
+            raw = json.loads(text.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise _fail(f"could not read prompt text JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise _fail("prompt text JSON must be an object keyed by page number")
+        page_text = {}
+        for key, value in raw.items():
+            try:
+                page_number = int(key)
+            except (TypeError, ValueError) as exc:
+                raise _fail(f"prompt text page key is not an integer: {key!r}") from exc
+            if page_number < 1:
+                raise _fail(f"prompt text page number must be >= 1: {page_number}")
+            if not isinstance(value, str) and not (
+                isinstance(value, list) and all(isinstance(line, str) for line in value)
+            ):
+                raise _fail(
+                    f"prompt text for page {page_number} must be a string or list of strings"
+                )
+            page_text[page_number] = value
+        typer.echo("Using supplied prompt text; OCR is disabled")
+        recognizer = lambda image: ""  # noqa: E731 - never called for a supplied page
+    else:
+        typer.echo("Loading handwriting OCR (first run downloads the checkpoint)")
+        recognizer = HandwritingOCR(model or TROCR_MODEL, device=device)
+    export, skipped = import_saber(
+        note,
+        recognizer,
+        writer_id=writer_id,
+        page_width_mm=page_width_mm,
+        page_text=page_text,
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    dump_export(export, out)
+    tags = sum(len(sample.tags) for session in export.sessions for sample in session.samples)
+    typer.echo(f"wrote {out}: {len(export.sessions)} ink page(s), {tags} suggested tag(s)")
+    if skipped:
+        typer.echo(f"left {skipped} line(s) untagged because text could not be matched to strokes")
 
 
 # ------------------------------------------------------------------------------ stats

@@ -149,8 +149,8 @@ export function suggestionsFor(sample: Pick<Sample, 'kind' | 'prompt'>): TagSugg
     const d = p.diagram;
     const out: TagSuggestion[] = [];
     if (d.type === 'circuit') {
-      const entries = d.netlist ? parseNetlist(d.netlist) : [];
-      const comps = entries.length ? entries.map((e) => e.type) : (d.components ?? []).map((c) => c.type);
+      if (!d.netlist) return (d.components ?? []).map(c => ({ unit_type: 'component', identity: c.type }));
+      const comps = parseNetlist(d.netlist).map(e => e.type);
       for (const c of comps) out.push({ unit_type: 'component', identity: c });
       for (const c of d.components ?? []) if (c.type === 'ground' || c.type === 'junction') out.push({ unit_type: 'component', identity: c.type });
       out.push({ unit_type: 'line', identity: 'wire' });

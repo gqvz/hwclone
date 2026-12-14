@@ -34,7 +34,7 @@ export function computeCounts(samples: Iterable<Sample>): Counts {
   const c = emptyCounts();
   for (const s of samples) {
     if (s.status === 'skipped') continue;
-    if (s.kind === 'prose') for (const x of contextsOf(s.prompt.text)) inc(c.contexts, x);
+    if (s.kind === 'prose' && s.prompt.source_ref !== 'photo-import') for (const x of contextsOf(s.prompt.text)) inc(c.contexts, x);
     else if (s.kind === 'free' && s.transcript) for (const x of contextsOf(s.transcript)) inc(c.contexts, x);
     for (const t of s.tags ?? []) {
       if (t.unit_type === 'symbol') inc(c.symbols, t.identity);
