@@ -7,6 +7,7 @@ import logging
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -26,6 +27,9 @@ from hwclone.types import (
 )
 
 log = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from hwclone.model.line_decoder import LineDecoder
 
 MIN_STYLE_MM = 3.0  # strokes shorter than this are never line-styled
 MIN_STYLE_SYMBOL_MM = 8.0  # ... nor glyph strokes (letters, digits, small operators) below this
@@ -48,6 +52,7 @@ class Resources:
     units: UnitSource | None = None
     line_styler: LineStyler | None = None
     stats: StyleStats = field(default_factory=StyleStats)
+    decoder: LineDecoder | None = None
 
     @classmethod
     def default(cls) -> Resources:
@@ -91,6 +96,10 @@ class Resources:
                 res.stats = StyleStats.load(d / "style_stats.json")
             except Exception as e:  # pragma: no cover
                 warnings.warn(f"could not load style_stats.json: {e}", stacklevel=2)
+        if getattr(res.units, "lettering", None) == "neural":
+            from hwclone.model.line_decoder import LineDecoder
+
+            res.decoder = LineDecoder.load(d / "line_decoder.pt")
         return res
 
 
@@ -158,6 +167,11 @@ class _Ctx:
         self.res, self.cfg, self.params = res, cfg, params
         self.fallbacks: dict[str, int] = {}
         self.recorded_words = 0
+        self.composed_words = 0
+        self.clusters = 0
+        self.mixed_words = 0
+        self.font_words = 0
+        self.missing_letters: set[str] = set()
         self.prev_word: dict[str, tuple[float, float, float, bool]] = {}
         self.right_limit = float("inf")
 
@@ -188,6 +202,7 @@ def realize(
     pages = [apply_layout_realism(p, params, rng) if cfg.realism else p for p in page_model.pages]
     total = sum(len(p.units) for p in pages)
     ordinal = 0
+    decoded_lines = 0
     out_pages: list[InkPage] = []
     for pi, page in enumerate(pages):
         ink = InkPage(page.width_mm, page.height_mm, [], page.ruling)
@@ -208,6 +223,8 @@ def realize(
                 strokes = apply_fatigue(strokes, prog, params, urng)
             ordinal += 1
             ink.strokes.extend(strokes)
+        if resources.decoder is not None:
+            decoded_lines += resources.decoder.decode(page.units, ink.strokes, params.x_height_mm)
         out_pages.append(ink)
     meta = dict(page_model.meta)
     meta.update(
@@ -217,6 +234,12 @@ def realize(
         pen_width_mm=cfg.pen_width_mm,
         fallbacks=dict(ctx.fallbacks),
         recorded_words=ctx.recorded_words,
+        composed_words=ctx.composed_words,
+        clusters=ctx.clusters,
+        decoded_lines=decoded_lines,
+        mixed_words=ctx.mixed_words,
+        font_words=ctx.font_words,
+        missing_letters=sorted(ctx.missing_letters),
     )
     return InkDocument(out_pages, meta)
 
@@ -286,14 +309,109 @@ def _context(u: Unit, ctx: _Ctx) -> dict[str, str]:
     return c
 
 
+def _compose_letters(text: str, rng, ctx: _Ctx) -> list[np.ndarray] | None:
+    """Use explicit character tags, never the approximate cuts of prose alignment."""
+    from hwclone.model.bank import UnitBank
+    from hwclone.model.word_synth import HersheyWordSynth
+
+    bank = ctx.res.units
+    if not isinstance(bank, UnitBank) or not isinstance(ctx.res.word_synth, HersheyWordSynth):
+        return None
+    required = {"origin": "tag"}
+    if not text.isascii() or not text.isalpha():
+        return None
+    pieces = []
+    pos = 0
+    while pos < len(text):
+        piece = text[pos]
+        if bank.lettering != "letters":
+            for length in range(min(4, len(text) - pos), 1, -1):
+                candidate = text[pos : pos + length]
+                if bank.has(candidate, "cluster", require=required):
+                    piece = candidate
+                    break
+        pieces.append(piece)
+        pos += len(piece)
+    missing = {c for c in pieces if len(c) == 1 and not bank.has(c, "char", require=required)}
+    ctx.missing_letters.update(missing)
+    if all(c in missing for c in pieces):
+        return None
+    cursor = 0.0
+    output = []
+    i = 0
+    for c in pieces:
+        end = i + len(c)
+        context = {
+            "mode": ctx.cfg.mode,
+            "prev": text[i - 1] if i else "^",
+            "next": text[end] if end < len(text) else "$",
+        }
+        if bank.lettering == "clusters":
+            context = {"mode": ctx.cfg.mode}
+        glyph: list[np.ndarray] | None
+        if c in missing:
+            glyph = fit.to4(_hershey_word(c, rng, ctx.cfg.mode, ctx.cfg.bias))
+        else:
+            glyph = bank.sample(
+                c, "char" if len(c) == 1 else "cluster", context=context, rng=rng, require=required
+            )
+        if not glyph or not _valid_word(glyph, c):
+            return None
+        x0, y0, x1, y1 = fit.bbox(glyph)
+        if y1 - y0 < 0.08:
+            return None
+        # Whole-line normalization leaves large vertical offsets on tilted
+        # pages. Register each letter by its body and preserve the pen paths.
+        bottom = -0.60 if any(ch in "gjpqy" for ch in c) else 0.0
+        top = (
+            1.65 if any(ch.isupper() or ch in "bdfhijkl" for ch in c) else 1.4 if "t" in c else 1.0
+        )
+        ideal = (top - bottom) / (y1 - y0)
+        scale = float(np.clip(1.0, 0.85 * ideal, 1.15 * ideal))
+        advance = (x1 - x0) * scale
+        if advance > 2.5 * len(c):
+            return None
+        for a in glyph:
+            a[:, 0] = (a[:, 0] - x0) * scale + cursor
+            a[:, 1] = (a[:, 1] - y0) * scale + bottom
+            output.append(a)
+        gap = bank.gaps.get(text[end - 1 : end + 1], bank.gaps.get(c[-1], bank.gaps.get("", 0.16)))
+        cursor += max(advance, 0.20) + gap
+        i = end
+    ctx.clusters += sum(len(c) > 1 for c in pieces)
+    if missing:
+        ctx.mixed_words += 1
+    else:
+        ctx.composed_words += 1
+    return output
+
+
 def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
     strokes = None
     source = ctx.res.units
-    if source is not None and source.has(u.identity, "word"):
-        recorded = source.sample(u.identity, "word", context=_context(u, ctx), rng=rng)
-        if recorded and _valid_word(recorded, u.identity):
+    text = u.identity
+    suffix = ""
+    if source is not None and not source.has(text, "word"):
+        # Prompt alignment excludes sentence punctuation, while the layout
+        # keeps it attached to the word. Preserve both the ink and the mark.
+        stem = text.rstrip(".,;:!?")
+        if stem.isalpha():
+            suffix = text[len(stem) :]
+            text = stem
+    if source is not None and source.has(text, "word"):
+        recorded = source.sample(text, "word", context=_context(u, ctx), rng=rng)
+        if recorded and _valid_word(recorded, text):
             strokes = fit.to4(recorded)
             ctx.recorded_words += 1
+    if strokes is None and source is not None:
+        strokes = _compose_letters(text, rng, ctx)
+    if strokes and suffix:
+        marks = fit.to4(_hershey_word(suffix, rng, ctx.cfg.mode, ctx.cfg.bias))
+        if marks:
+            dx = fit.bbox(strokes)[2] + 0.14 - fit.bbox(marks)[0]
+            for a in marks:
+                a[:, 0] += dx
+            strokes.extend(marks)
     if strokes is None:
         strokes = _generate_word(u, rng, ctx)
     if not strokes:
@@ -311,6 +429,8 @@ def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
 
 
 def _generate_word(u: Unit, rng, ctx: _Ctx) -> list[np.ndarray]:
+    from hwclone.model.word_synth import HersheyWordSynth
+
     cfg = ctx.cfg
     strokes: list[np.ndarray] | None
     try:
@@ -331,6 +451,9 @@ def _generate_word(u: Unit, rng, ctx: _Ctx) -> list[np.ndarray]:
         if not strokes:
             ctx.note("word_failed")
             return []
+        ctx.font_words += 1
+    elif isinstance(ctx.res.word_synth, HersheyWordSynth):
+        ctx.font_words += 1
     return strokes
 
 

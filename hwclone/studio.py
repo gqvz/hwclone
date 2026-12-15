@@ -1,13 +1,18 @@
-"""Local JSON worker for the GPUI desktop client. One request per process."""
+"""JSON worker for the GPUI desktop client, with optional persistent stdio."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -87,6 +92,13 @@ def _practice(root: Path, library: list[dict], writer: str, req: dict) -> str:
         for item in library
         if item["writer"] == writer
     )
+    if req["category"] == "Letters":
+        lower = "a b c d e f g h i\nj k l m n o p q r\ns t u v w x y z"
+        return lower.upper() if req.get("previous") == lower else lower
+    if req["category"] == "Joins":
+        first = "th he in er an re on at\nen nd ti es or te of ed\ning tion and the"
+        second = "co mo me ve so st ch sh\nou to it is al ar de se\nment ough all ive"
+        return second if req.get("previous") == first else first
     if req["category"] == "Prose":
         corpus = json.loads((shared_dir() / "offline_prose.json").read_text())
         choices = [textwrap.fill(s, width=40) for s in corpus]
@@ -214,10 +226,102 @@ def _edit(sample: Sample, req: dict) -> None:
         sample.transcript = text if sample.reviewed else None
 
 
+@lru_cache(maxsize=1)
+def _ocr():
+    from hwclone.saber import HandwritingOCR
+
+    return HandwritingOCR()
+
+
+@lru_cache(maxsize=1)
+def _second_ocr():
+    from hwclone.saber import SECOND_MODEL, HandwritingOCR
+
+    return HandwritingOCR(SECOND_MODEL)
+
+
+@lru_cache(maxsize=1)
+def _base_ocr(device: str):
+    from hwclone.saber import BASE_MODEL, HandwritingOCR
+
+    return HandwritingOCR(BASE_MODEL, device=device)
+
+
+def _cached_base():
+    """Use a provisioned GPU checkpoint without adding a download to local imports."""
+    primary = _ocr()
+    if getattr(getattr(primary, "device", None), "type", None) != "cuda":
+        return None
+    from huggingface_hub import try_to_load_from_cache
+
+    from hwclone.saber import BASE_MODEL, BASE_REVISION
+
+    if not any(
+        isinstance(try_to_load_from_cache(BASE_MODEL, name, revision=BASE_REVISION), str)
+        for name in ("model.safetensors", "pytorch_model.bin")
+    ):
+        return None
+    cuda = primary.torch.cuda
+    device = primary.device
+    free, _ = cuda.mem_get_info(device)
+    available = free + cuda.memory_reserved(device) - cuda.memory_allocated(device)
+    if available < 3 * 1024**3:
+        return None
+    try:
+        return _base_ocr(str(device))
+    except (OSError, cuda.OutOfMemoryError):
+        return None
+
+
+@lru_cache(maxsize=2)
+def _writer_context(writer: str, notes: tuple[tuple[Path, str], ...]):
+    from collections import Counter
+
+    from hwclone.model.symbol_context import ContextModel, examples
+
+    rows = list(examples((load_export(p) for p, _ in notes), writer))
+    counts = Counter(t for _, t in rows)
+    if min(counts["0"], counts["θ"], counts["?"]) < 3:
+        return None
+    return ContextModel.fit(rows, writer)
+
+
+@lru_cache(maxsize=2)
+def _resources(model: Path):
+    from hwclone.realize.realize import Resources
+
+    return Resources.load(model)
+
+
+def _bank(root: Path, paths: list[Path], writer: str, profile: str) -> tuple[Path, bool]:
+    """Key by actual input bytes, not counts. Publish only completed banks."""
+    from hwclone.cli import build_recording_bank
+
+    h = hashlib.sha256(
+        json.dumps(["bank-v2", writer, profile, os.getenv("HWCLONE_DEVICE", "auto")]).encode()
+    )
+    for path in paths:
+        with path.open("rb") as f:
+            h.update(hashlib.file_digest(f, "sha256").digest())
+    cache = root / "cache" / h.hexdigest()
+    if cache.is_dir():
+        return cache, True
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+        model = Path(tmp) / "model"
+        build_recording_bank(paths, model, lettering=profile)
+        try:
+            model.rename(cache)
+        except OSError:
+            if not cache.is_dir():
+                raise
+    return cache, False
+
+
 def _render(root: Path, req: dict, library: list[dict]) -> dict:
     from PIL import Image, ImageDraw
 
-    from hwclone.cli import _build_ink, _page_path, build_recording_bank
+    from hwclone.cli import _build_ink, _page_path
     from hwclone.render.pdf import render_pdf
     from hwclone.render.svg import render_svg
 
@@ -230,10 +334,13 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     run = root / "output" / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6])
     model = run / "model"
     paths = [root / "notes" / item["key"] / "ink.json" for item in notes]
-    build_recording_bank(paths, model)
+    cached, hit = _bank(root, paths, writer, req.get("lettering", "letters"))
+    shutil.copytree(cached, model)
     doc = run / "source.md"
     doc.write_text(req["text"], encoding="utf-8")
-    ink, _, resources = _build_ink(doc, model, 0, req.get("mode", "normal"), 0.6, "ruled")
+    ink, _, resources = _build_ink(
+        doc, model, 0, req.get("mode", "normal"), 0.6, "ruled", resources=_resources(cached)
+    )
     if resources.units is None:
         raise ValueError("Unable to load the generated unit bank.")
     render_pdf(ink, run / "document.pdf")
@@ -249,9 +356,16 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     im.save(run / "preview.png")
     return {
         "output": str(run),
+        "cache_hit": hit,
         "units": len(resources.units),
         "pages": len(ink.pages),
         "recorded_words": ink.meta["recorded_words"],
+        "composed_words": ink.meta["composed_words"],
+        "clusters": ink.meta["clusters"],
+        "decoded_lines": ink.meta["decoded_lines"],
+        "mixed_words": ink.meta["mixed_words"],
+        "font_words": ink.meta["font_words"],
+        "missing_letters": ink.meta["missing_letters"],
     }
 
 
@@ -277,22 +391,47 @@ def dispatch(root: Path, req: dict) -> dict:
     now = datetime.now(UTC).isoformat()
     index = req.get("index", 0)
     if action == "import":
-        from hwclone.saber import HandwritingOCR, import_saber
+        from hwclone.saber import import_saber
 
         source = Path(req["path"]).expanduser()
         if source.suffix.lower() not in {".sba", ".sbn2", ".sbn"}:
             raise ValueError("Choose a Saber note (.sba, .sbn2 or .sbn).")
         title = source.stem
-        ocr = req.get("ocr", False)
+        text = req.get("text", "")
         guide = req.get("guide", "")
-        if ocr and (req["text"].strip() or guide):
+        automatic = "ocr" not in req and not (text.strip() or guide)
+        ocr = req.get("ocr", automatic)
+        if ocr and (text.strip() or guide):
             raise ValueError("Choose either a supplied prompt or OCR.")
         exp, _ = import_saber(
             source,
-            HandwritingOCR() if ocr else lambda _: "",
+            _ocr() if ocr else lambda _: "",
             writer_id=writer,
-            page_text=None if ocr else {} if guide else _prompts(req["text"]),
+            page_text=None if ocr else {} if guide else _prompts(text),
         )
+        if ocr and (automatic or req.get("context")):
+            from hwclone.model.symbol_context import ContextModel, apply_context
+
+            checkpoint = os.getenv("HWCLONE_CONTEXT_MODEL")
+            notes = tuple(
+                (root / "notes" / item["key"] / "ink.json", item["updated"])
+                for item in library
+                if item["writer"] == writer and item["approved"]
+            )
+            model = (
+                ContextModel.load(Path(checkpoint).expanduser(), writer)
+                if checkpoint
+                else _writer_context(writer, notes)
+            )
+            if model is not None:
+                apply_context(exp, model)
+        if ocr and (automatic or req.get("auto_words")):
+            from hwclone.saber import verify_words
+
+            verify_words(exp, _ocr(), _second_ocr() if req.get("dual") else None)
+            if automatic and (base := _cached_base()) is not None:
+                # Only unresolved groups are retried; both Base crops must match the Small line.
+                verify_words(exp, base)
         for session in exp.sessions:
             session.mode = req.get("mode", "normal")
             sample = session.samples[0]
@@ -339,13 +478,48 @@ def dispatch(root: Path, req: dict) -> dict:
     }
 
 
+def remote_dispatch(root: Path, req: dict) -> dict:
+    """SSH transports the selected note and rendered files, never client paths."""
+    if req["action"] == "import":
+        name = Path(req["path"]).name
+        if not name or name in {".", ".."}:
+            raise ValueError("Missing archive filename")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            path.write_bytes(base64.b64decode(req.pop("archive"), validate=True))
+            return dispatch(root, {**req, "path": str(path)})
+    reply = dispatch(root, req)
+    if req["action"] == "render":
+        directory = Path(reply.pop("output"))
+        reply["run"] = directory.name
+        reply["files"] = {
+            p.name: base64.b64encode(p.read_bytes()).decode("ascii")
+            for p in directory.iterdir()
+            if p.suffix in {".md", ".pdf", ".svg", ".png"}
+        }
+    return reply
+
+
 if __name__ == "__main__":
     base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "hwclone"
     root = Path(os.getenv("HWCLONE_STUDIO", base)).expanduser().resolve()
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            result = dispatch(root, json.load(sys.stdin))
-        print(json.dumps(result, default=lambda obj: obj.model_dump(), allow_nan=False))
-    except Exception as exc:
-        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    if os.getenv("HWCLONE_SCRATCH") == "1":
+        scratch = tempfile.TemporaryDirectory(prefix="hwclone-")
+        root = Path(scratch.name)
+    stream = "--stream" in sys.argv
+    handle = remote_dispatch if "--remote" in sys.argv else dispatch
+    for payload in sys.stdin if stream else [sys.stdin.read()]:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                result = handle(root, json.loads(payload))
+            print(
+                json.dumps(result, default=lambda obj: obj.model_dump(), allow_nan=False),
+                flush=True,
+            )
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            if stream:
+                print(json.dumps({"error": message}), flush=True)
+            else:
+                print(message, file=sys.stderr)
+                raise SystemExit(1) from exc

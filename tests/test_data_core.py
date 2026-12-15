@@ -98,6 +98,19 @@ def _mm_lines(lines, **kw):
     return clean_sample(s, exp.sessions[0])
 
 
+def test_dense_sloping_rows_with_late_corrections():
+    rows = [
+        [np.array([[x, y + 0.06 * x], [x + 6, y + 0.06 * x + 10]]) for x in range(0, 400, 15)]
+        for y in (0, 30, 60, 90)
+    ]
+    dot = np.array([[300.0, 16.0]])
+    lines = split_lines([s for row in rows for s in row] + [dot])
+    assert [len(line) for line in lines] == [28, 27, 27, 27]
+    assert lines[0][-1] is dot
+    for original, line in zip(rows, lines, strict=True):
+        assert all(a is b for a, b in zip(original, line[:27], strict=True))
+
+
 def test_split_lines_with_descenders_and_dots():
     texts = ["gypsy jiggly pq", "tall hill dig", "ejection yay"]
     strokes = _mm_lines(texts, line_spacing_mm=9.0)

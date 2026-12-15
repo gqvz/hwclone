@@ -10,7 +10,7 @@ runs/
 out/
 *.pt
 data/iam/
-out/
+/HANDOFF.txt
 exports/
 desktop/target/
 *.egg-info/

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import struct
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -20,8 +21,9 @@ from uuid import NAMESPACE_URL, uuid5
 from zipfile import BadZipFile, ZipFile
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
+from hwclone.align.regions import annotate_row, diagram_like, ocr_rows
 from hwclone.align.words import (
     Token,
     assign_page_tokens,
@@ -32,6 +34,10 @@ from hwclone.data.lines import split_lines
 from hwclone.schema import CanvasInfo, DeviceInfo, Export, Prompt, Sample, Session, Stroke, Tag
 
 TROCR_MODEL = "microsoft/trocr-small-handwritten"
+BASE_MODEL = "microsoft/trocr-base-handwritten"
+BASE_REVISION = "eaacaf452b06415df8f10bb6fad3a4c11e609406"
+SECOND_MODEL = "microsoft/trocr-large-handwritten"
+SECOND_REVISION = "e68501f437cd2587ae5d68ee457964cac824ddee"
 TROCR_REVISION = "b4648cfa171985a6745f37ddd637e98c0da958ac"
 MAX_NOTE_BYTES = 64 * 1024 * 1024
 # Beam scores are per-token averages, so long but clean lines fall well below 0.7.
@@ -39,13 +45,14 @@ MAX_NOTE_BYTES = 64 * 1024 * 1024
 # (large); a 0.7 cut dropped 12 and 8 readable lines respectively.  Keep a real
 # floor for noise, but low enough not to filter by line length.
 MIN_LINE_SCORE = 0.40
+MIN_WORD_SCORE = 0.80
 NON_TEXT_TOOLS = {"eraser", "highlighter", "shapepen"}
 
 
 class HandwritingOCR:
-    """Recognize one line at a time with the public TrOCR checkpoint."""
+    """Recognize bounded batches of lines, preserving page order and confidence gates."""
 
-    def __init__(self, model: str = TROCR_MODEL, *, device: str = "cpu") -> None:
+    def __init__(self, model: str = TROCR_MODEL, *, device: str = "auto") -> None:
         try:
             import torch
             from transformers import TrOCRProcessor, VisionEncoderDecoderModel
@@ -53,21 +60,57 @@ class HandwritingOCR:
             raise RuntimeError("Install OCR dependencies with uv sync --extra saber") from exc
 
         self.torch = torch
-        self.device = torch.device(device)
-        if self.device.type == "cuda" and not torch.cuda.is_available():
-            raise ValueError("CUDA is unavailable in this PyTorch environment")
-        revision = TROCR_REVISION if model == TROCR_MODEL else "main"
+        from hwclone.model.device import select_device
+
+        self.device = torch.device(select_device(device))
+        gpu = self.device.type == "cuda"
+        modern = gpu and torch.cuda.get_device_capability(self.device)[0] >= 7
+        default = 32 if modern else 8 if gpu else 1
+        self.batch_size = max(1, min(64, int(os.getenv("HWCLONE_OCR_BATCH", str(default)))))
+        self.dtype = torch.float16 if modern else torch.float32
+        revision = {
+            TROCR_MODEL: TROCR_REVISION,
+            BASE_MODEL: BASE_REVISION,
+            SECOND_MODEL: SECOND_REVISION,
+        }.get(model, "main")
+        self.checkpoint = f"{model}@{revision}"
         self.processor = TrOCRProcessor.from_pretrained(model, use_fast=False, revision=revision)
         self.model = (
             VisionEncoderDecoderModel.from_pretrained(
                 model, use_safetensors=False if model == TROCR_MODEL else None, revision=revision
             )
-            .to(self.device)
+            .to(device=self.device, dtype=self.dtype)
             .eval()
         )
 
     def __call__(self, image: Image.Image) -> str:
-        pixels = self.processor(images=image, return_tensors="pt").pixel_values.to(self.device)
+        return self.batch([image])[0]
+
+    def batch(self, images: list[Image.Image]) -> list[str]:
+        return [text for text, _ in self.scored_batch(images)]
+
+    def scored_batch(self, images: list[Image.Image]) -> list[tuple[str, float]]:
+        if not images:
+            return []
+        size = self.batch_size
+        if len(images) > size:
+            return [
+                s
+                for i in range(0, len(images), size)
+                for s in self.scored_batch(images[i : i + size])
+            ]
+        try:
+            return self._generate(images)
+        except self.torch.cuda.OutOfMemoryError:
+            if len(images) == 1:
+                raise
+        self.batch_size = len(images) // 2
+        return self.scored_batch(images)
+
+    def _generate(self, images: list[Image.Image]) -> list[tuple[str, float]]:
+        pixels = self.processor(images=images, return_tensors="pt").pixel_values.to(
+            device=self.device, dtype=self.dtype
+        )
         with self.torch.inference_mode():
             result = self.model.generate(
                 pixels,
@@ -76,10 +119,12 @@ class HandwritingOCR:
                 return_dict_in_generate=True,
                 output_scores=True,
             )
-        if result.sequences_scores.exp().item() < MIN_LINE_SCORE:
-            return ""
-        text = self.processor.batch_decode(result.sequences, skip_special_tokens=True)[0]
-        return " ".join(text.split())
+        scores = result.sequences_scores.float().exp().tolist()
+        texts = self.processor.batch_decode(result.sequences.cpu(), skip_special_tokens=True)
+        return [
+            (" ".join(text.split()) if score >= MIN_LINE_SCORE else "", score)
+            for text, score in zip(texts, scores, strict=True)
+        ]
 
 
 def _read_note(path: Path) -> bytes:
@@ -182,6 +227,132 @@ def _line_image(line: list[np.ndarray]) -> Image.Image:
     return image
 
 
+def verify_words(export: Export, ocr: HandwritingOCR, second: HandwritingOCR | None = None) -> int:
+    """Approve only pending Saber words corroborated by two isolated ink views."""
+    if second is not None and ocr.checkpoint == second.checkpoint:
+        raise ValueError("Cross-checking requires a different OCR checkpoint")
+    pending: list[tuple[Tag, int | None]] = []
+    images: list[Image.Image] = []
+
+    def flush() -> int:
+        readings = ocr.scored_batch(images)
+        count = 0
+        candidates = []
+        for i, ((tag, drop), tight, padded) in enumerate(
+            zip(pending, readings[::2], readings[1::2], strict=True)
+        ):
+            floor = 0.60 if second is not None and drop is None else MIN_WORD_SCORE
+            if all(text == tag.identity and floor <= score <= 1 for text, score in (tight, padded)):
+                candidates.append((i, tag, drop, tight[1], padded[1]))
+        checks = (
+            second.scored_batch([images[2 * i] for i, *_ in candidates])
+            if second and candidates
+            else []
+        )
+        for n, (_, tag, drop, tight_score, padded_score) in enumerate(candidates):
+            if tag.attrs["review"] != "pending":
+                continue
+            if second is not None:
+                word, score = checks[n]
+                if word != tag.identity or not 0.70 <= score <= 1:
+                    continue
+                tag.attrs.update(second_checkpoint=second.checkpoint, second_score=str(score))
+            if drop is not None:
+                tag.stroke_ids.remove(drop)
+                tag.attrs["excluded_edge_stroke"] = str(drop)
+            tag.attrs.update(
+                review="approved",
+                auto_verifier="dual-crops-v1" if second else "two-crops-v1",
+                checkpoint=ocr.checkpoint,
+                tight_score=str(tight_score),
+                padded_score=str(padded_score),
+            )
+            count += 1
+        images.clear()
+        pending.clear()
+        return count
+
+    approved = 0
+    for session in export.sessions:
+        for sample in session.samples:
+            if (
+                sample.prompt.source_ref != "saber-import"
+                or sample.status != "ok"
+                or sample.reviewed
+                or sample.kind != "free"
+            ):
+                continue
+            strokes = {stroke.id: np.asarray(stroke.points)[:, :2] for stroke in sample.strokes}
+            for tag in (t for group in ocr_rows(sample.tags, strokes) for t in group):
+                word = tag.identity
+                if not (
+                    tag.attrs.get("review") == "pending"
+                    and tag.attrs.get("recognizer") == "trocr"
+                    and tag.attrs.get("region") not in {"math", "diagram"}
+                    and tag.unit_type == "word"
+                    and len(word) >= 3
+                    and word.isascii()
+                    and word.isalpha()
+                ):
+                    continue
+                paths = {i: strokes[i] for i in tag.stroke_ids}
+                variants: list[int | None] = [None]
+                if second is not None and len(paths) >= 3:
+                    variants.extend(_edge_marks(paths))
+                for drop in variants:
+                    image = _line_image([a for i, a in paths.items() if i != drop])
+                    pending.append((tag, drop))
+                    images.extend([image, ImageOps.expand(image, (80, 16), fill="white")])
+                if len(images) >= ocr.batch_size:
+                    approved += flush()
+    return approved + (flush() if pending else 0)
+
+
+def _edge_marks(paths: dict[int, np.ndarray]) -> list[int]:
+    """Retry a detached low punctuation mark, never a dot over a stem or interior ink."""
+    xy = np.concatenate(list(paths.values()))
+    height = np.ptp(xy[:, 1])
+    order = sorted(paths, key=lambda i: paths[i][:, 0].mean())
+    result = []
+    for i in (order[0], order[-1]):
+        mark = paths[i]
+        if (
+            np.ptp(mark, axis=0).max() > 0.30 * height
+            or mark[:, 1].min() < xy[:, 1].max() - 0.35 * height
+        ):
+            continue
+        rest = np.concatenate([a for j, a in paths.items() if i != j])
+        gap = max(rest[:, 0].min() - mark[:, 0].max(), mark[:, 0].min() - rest[:, 0].max())
+        if gap > 0.10 * height:
+            result.append(i)
+    return result
+
+
+def _equals_bars(line: list[np.ndarray], group: list[int]) -> bool:
+    """Recover a two-bar equals suggestion, excluding crossed and stacked marks."""
+    if len(group) != 2:
+        return False
+    a, b = (line[i] for i in group)
+    w, h = np.ptp(a, axis=0)
+    v, r = np.ptp(b, axis=0)
+    dx, dy = abs(a.mean(axis=0) - b.mean(axis=0))
+    if not (
+        min(w, v) > max(6, 0.74 * max(w, v))
+        and max(h, r) < 0.16 * min(w, v)
+        and dx < 0.18 * w
+        and 0.20 * w < dy < 0.72 * w
+    ):
+        return False
+    pair = np.concatenate([a, b])
+    lo = pair.min(axis=0) - [0, dy * 1.1]
+    hi = pair.max(axis=0) + [0, dy * 1.1]
+    return not any(
+        np.all(path.max(axis=0) >= lo) and np.all(path.min(axis=0) <= hi)
+        for i, path in enumerate(line)
+        if i not in group
+    )
+
+
 def _tag_words(
     strokes: list[Stroke],
     recognize: Callable[[Image.Image], str],
@@ -193,6 +364,7 @@ def _tag_words(
     lines = split_lines(arrays)
     known = text is not None
     assignments: list[list[tuple[Token, list[int]]]] = []
+    line_scores: dict[int, float] = {}
     unaligned = 0
     if text is not None:
         line_tokens = [tokenize_line(t) for t in ([text] if isinstance(text, str) else text)]
@@ -218,12 +390,42 @@ def _tag_words(
             if sum(map(len, assignments)) != len(tokens):
                 unaligned += 1
     else:
+        diagrams = {id(line) for line in lines if diagram_like(line)}
+
+        def predictions():
+            batch = getattr(recognize, "batch", None)
+            scored = getattr(recognize, "scored_batch", None)
+
+            def predict(images):
+                if scored is not None:
+                    yield from scored(images)
+                else:
+                    yield from ((text, None) for text in batch(images))
+
+            pending = []
+            for row in lines:
+                if id(row) in diagrams or sum(map(len, row)) < 5:
+                    continue
+                if batch is None:
+                    yield recognize(_line_image(row)), None
+                else:
+                    pending.append(_line_image(row))
+                    if len(pending) >= getattr(recognize, "batch_size", 1):
+                        yield from predict(pending)
+                        pending.clear()
+            if pending:
+                yield from predict(pending)
+
+        texts = predictions()
         for line in lines:
-            if sum(map(len, line)) < 5:
+            if id(line) in diagrams or sum(map(len, line)) < 5:
                 unaligned += 1
                 assignments.append([])
                 continue
-            tokens = tokenize_line(recognize(_line_image(line)))
+            prediction, score = next(texts)
+            if score is not None:
+                line_scores[len(assignments)] = score
+            tokens = tokenize_line(prediction)
             if not tokens:
                 unaligned += 1
                 assignments.append([])
@@ -232,17 +434,32 @@ def _tag_words(
             if len(assigned) != len(tokens):
                 unaligned += 1
             assignments.append(assigned)
-    tags = []
-    for line, assigned in zip(lines, assignments, strict=True):
+    tags: list[Tag] = []
+    for index, (line, assigned) in enumerate(zip(lines, assignments, strict=True)):
+        first = len(tags)
+        attrs = {"recognizer": "prompt-text" if known else "trocr", "review": "pending"}
+        if index in line_scores:
+            attrs["line_score"] = str(line_scores[index])
+        drill = (
+            known
+            and len(assigned) >= 3
+            and all(len(t.text) == 1 and t.text.isascii() and t.text.isalpha() for t, _ in assigned)
+        )
         for token, group in assigned:
+            evidence = attrs.copy()
+            if not known and token.text in {"−", "#"} and _equals_bars(line, group):
+                evidence.update(ocr_identity=token.text, correction="parallel-bars-v1")
+                token = Token("=", "symbol")
             tags.append(
                 Tag(
-                    unit_type=token.kind,
+                    unit_type="char" if drill else token.kind,
                     identity=token.text,
                     stroke_ids=sorted(id_by_array[id(line[i])] for i in group),
-                    attrs={"recognizer": "prompt-text" if known else "trocr", "review": "pending"},
+                    attrs=evidence,
                 )
             )
+        if not known:
+            annotate_row(tags[first:], {id_by_array[id(a)]: a for a in line}, index)
     return tags, unaligned
 
 

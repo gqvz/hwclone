@@ -10,7 +10,7 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
@@ -119,13 +119,21 @@ def _load_machine(path: Path | None):
 
 
 def _build_ink(
-    doc_path: Path, model_dir: Path | None, seed: int, mode: str, bias: float, paper: str
+    doc_path: Path,
+    model_dir: Path | None,
+    seed: int,
+    mode: str,
+    bias: float,
+    paper: str,
+    *,
+    resources=None,
 ):
     """Document -> parse -> layout -> realize. Returns (InkDocument, PageModel, Resources)."""
     from hwclone.layout.config import LayoutConfig
     from hwclone.layout.engine import layout_document
     from hwclone.layout.parser import parse_document
     from hwclone.realize.realize import RealizeConfig, Resources, realize
+    from hwclone.types import ModeT
 
     if not doc_path.exists():
         raise _fail(f"document not found: {doc_path}")
@@ -133,7 +141,7 @@ def _build_ink(
         raise _fail(f"model directory not found: {model_dir}")
     text = doc_path.read_text(encoding="utf-8")
     if model_dir is not None:
-        res = Resources.load(model_dir)
+        res = resources if resources is not None else Resources.load(model_dir)
         stats = res.stats
         typer.echo(f"model dir: {model_dir}")
     else:
@@ -154,7 +162,9 @@ def _build_ink(
     doc = parse_document(text)
     page_model = layout_document(doc, cfg, metrics)
     typer.echo(f"layout: {len(page_model.pages)} page(s)")
-    ink = realize(page_model, res, RealizeConfig(bias=bias, mode=mode, seed=seed))
+    if mode not in ("neat", "normal", "rushed"):
+        raise ValueError("Unknown writing mode")
+    ink = realize(page_model, res, RealizeConfig(bias=bias, mode=cast(ModeT, mode), seed=seed))
     n = sum(len(p.strokes) for p in ink.pages)
     typer.echo(f"realized {n} pen strokes")
     return ink, page_model, res
@@ -171,7 +181,7 @@ def import_saber_command(
     model: Annotated[
         str | None, typer.Option(help="Local TrOCR checkpoint directory or model ID.")
     ] = None,
-    device: Annotated[str, typer.Option(help="OCR device, e.g. cpu or cuda:0.")] = "cpu",
+    device: Annotated[str, typer.Option(help="OCR device, e.g. cpu or cuda:0.")] = "auto",
     text: Annotated[
         Path | None,
         typer.Option(
@@ -235,6 +245,63 @@ def import_saber_command(
     typer.echo(f"wrote {out}: {len(export.sessions)} ink page(s), {tags} suggested tag(s)")
     if skipped:
         typer.echo(f"left {skipped} line(s) untagged because text could not be matched to strokes")
+
+
+@train_app.command("context")
+@_guard
+def train_context(
+    exports: Annotated[list[Path], typer.Argument(help="Reviewed native ink exports.")],
+    writer: Annotated[str, typer.Option(help="Writer to learn from.")],
+    out: Annotated[Path, typer.Option("--out", help="Writer-specific .npz model.")],
+    device: str = "auto",
+) -> None:
+    """Fit a tiny contextual symbol classifier to approved pen paths."""
+    from hwclone.model.symbol_context import ContextModel, examples
+    from hwclone.schema import load_export
+
+    if out.suffix != ".npz":
+        raise _fail("choose a .npz model filename")
+    rows = examples((load_export(p) for p in exports), writer)
+    model = ContextModel.fit(rows, writer, device)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    model.save(out)
+    typer.echo(f"{len(model.targets)} reviewed examples -> {out}")
+
+
+@app.command("verify-words")
+@_guard
+def verify_words_command(
+    exports: Annotated[list[Path], typer.Argument(help="Saber OCR JSON exports.")],
+    out: Annotated[Path, typer.Option("--out", help="New directory for checked copies.")],
+    device: Annotated[str, typer.Option(help="OCR device, e.g. cpu or cuda:0.")] = "auto",
+    dual: Annotated[bool, typer.Option("--dual", help="Cross-check with TrOCR Large.")] = False,
+    context_model: Annotated[Path | None, typer.Option(help="Writer-specific .npz model.")] = None,
+    symbols_only: Annotated[bool, typer.Option("--symbols-only", help="Skip English OCR.")] = False,
+) -> None:
+    """Auto-approve matching word crops in copies of existing OCR exports."""
+    from hwclone.model.symbol_context import ContextModel, apply_context
+    from hwclone.saber import SECOND_MODEL, HandwritingOCR, verify_words
+    from hwclone.schema import dump_export, load_export
+
+    if out.exists():
+        raise _fail("choose a new output directory for the checked recordings")
+    if symbols_only and (not context_model or dual):
+        raise _fail("--symbols-only requires --context-model and excludes --dual")
+    ocr = None if symbols_only else HandwritingOCR(device=device)
+    second = HandwritingOCR(SECOND_MODEL, device=device) if dual else None
+    out.mkdir(parents=True)
+    total = 0
+    for index, path in enumerate(exports):
+        export = load_export(path)
+        if context_model:
+            model = ContextModel.load(context_model, export.sessions[0].writer_id)
+            typer.echo(f"{apply_context(export, model)} contextual symbol suggestions")
+        count = verify_words(export, ocr, second) if ocr else 0
+        target = out / f"{index:04d}-{path.name}"
+        dump_export(export, target)
+        typer.echo(f"{path} -> {target}: {count} newly approved")
+        total += count
+    typer.echo(f"{total} words auto-approved across {len(exports)} recordings")
 
 
 # ------------------------------------------------------------------------------ stats
@@ -347,19 +414,24 @@ def train_finetune(
 def train_bank(
     exports: Annotated[list[Path], typer.Argument(help="Export JSON files.")],
     out: Annotated[Path, typer.Option(help="Model directory to write into.")],
+    lettering: Annotated[
+        str, typer.Option(help="letters, clusters, context, rhythm or neural")
+    ] = "letters",
 ) -> None:
     """Build the unit bank, line style and style statistics from recordings."""
-    build_recording_bank(exports, out)
+    build_recording_bank(exports, out, lettering=lettering)
 
 
-def build_recording_bank(exports: list[Path], out: Path) -> None:
+def build_recording_bank(exports: list[Path], out: Path, *, lettering: str = "letters") -> None:
     from hwclone.align.prose import align_heuristic, extract_units
     from hwclone.align.tags import units_from_tags
     from hwclone.data.dataset import build_line_samples
     from hwclone.data.stats import compute_style_stats
-    from hwclone.model.bank import build_bank
+    from hwclone.model.bank import balance_words, build_bank, calibrate_lettering, learn_rhythm
     from hwclone.model.linestyle import fit_line_style
 
+    if lettering not in ("letters", "clusters", "context", "rhythm", "neural"):
+        raise ValueError("Unknown lettering profile")
     exp = _load_exports(exports)
     out.mkdir(parents=True, exist_ok=True)
     units = []
@@ -369,29 +441,72 @@ def build_recording_bank(exports: list[Path], out: Path) -> None:
                 if sample.status != "ok" or not sample.tags:
                     continue
                 try:
-                    units += units_from_tags(sample, sess)
+                    units += units_from_tags(sample, sess, clusters=lettering != "letters")
                 except Exception as err:
                     log.warning("tags of sample %s skipped: %s", sample.id, err)
-    n_tag = len(units)
-    for line in build_line_samples(exp):
+    units = balance_words(units)
+    n_tag = sum(u.unit_type != "cluster" for u in units)
+    n_clusters = len(units) - n_tag
+    lines = build_line_samples(exp)
+    for line in lines:
         try:
             units += extract_units(line, align_heuristic(line), level="char")
         except Exception as err:
             log.warning("line %r skipped: %s", line.text[:20], err)
-    typer.echo(f"units: {n_tag} from tags, {len(units) - n_tag} from prose alignment")
+    typer.echo(
+        f"units: {n_tag} from tags, {n_clusters} clusters, "
+        f"{len(units) - n_tag - n_clusters} from prose alignment"
+    )
     if not units:
         raise ValueError("no units could be extracted (is the export empty?)")
-    bank = build_bank(units)
-    path = bank.save(out / "bank.npz")
-    typer.echo(f"bank: {path}")
+    measured_height = calibrate_lettering(units)
+    bank = build_bank(units, lettering=lettering)
+    if lettering in ("rhythm", "neural"):
+        learn_rhythm(bank, units, measured_height)
     style = fit_line_style([u for u in units if u.unit_type in ("line", "curve")] or units)
     style.save(out / "linestyle.json")
     st = compute_style_stats(exp)
+    if measured_height is not None:
+        st.x_height_mm = measured_height
+        for mode in st.per_mode.values():
+            mode.pop("x_height_mm", None)
+    if lettering == "neural":
+        from hwclone.model.line_decoder import LineDecoder
+
+        LineDecoder.fit(lines, st.x_height_mm, out / "line_decoder.pt")
+    path = bank.save(out / "bank.npz")
+    typer.echo(f"bank: {path}")
     st.save(out / "style_stats.json")
     typer.echo(f"wrote linestyle.json and style_stats.json to {out}")
 
 
 # ------------------------------------------------------------------------------ render / plot
+@app.command("compare-style")
+@_guard
+def compare_style(pairs: Path) -> None:
+    """Compare JSON rows ending in reference and generated y-down word paths."""
+    from hwclone.data.style_distance import compare_style as measure
+
+    rows = json.loads(pairs.read_text(encoding="utf-8"))
+    typer.echo(json.dumps({"words": len(rows), **measure(rows)}, indent=2))
+
+
+@app.command("sample-lines")
+@_guard
+def sample_lines(text: Path, checkpoint: Path, pdf: Path, seed: int = 0) -> None:
+    """Experimental: generate complete plain-text lines directly from a synthesis checkpoint."""
+    from hwclone.model.direct import generate_lines
+    from hwclone.model.train import load_checkpoint
+    from hwclone.render.pdf import render_pdf
+
+    lines = text.read_text(encoding="utf-8").splitlines()
+    if not any(s.strip() for s in lines):
+        raise ValueError("Enter text to generate.")
+    ink = generate_lines(load_checkpoint(checkpoint), lines, seed)
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    render_pdf(ink, pdf, paper="plain")
+
+
 @app.command()
 @_guard
 def render(

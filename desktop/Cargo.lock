@@ -2710,6 +2710,7 @@ name = "hwclone-studio"
 version = "3.0.0"
 dependencies = [
  "anyhow",
+ "base64",
  "evdev",
  "gpui",
  "gpui-component",

@@ -34,6 +34,26 @@ def _stroke(x, y):
     }
 
 
+def test_ocr_parallel_bars_correct_only_the_pending_suggestion(monkeypatch):
+    import numpy as np
+
+    from hwclone.saber import _equals_bars
+
+    monkeypatch.setattr("hwclone.saber.split_lines", lambda paths: [paths])
+    bars = [np.array([[0, y], [10, y + 2], [20, y]]) for y in (0, 6)]
+    assert _equals_bars(bars, [0, 1])
+    assert not _equals_bars([*bars, np.array([[0, -3], [20, 9]])], [0, 1])
+    ink = [
+        Stroke(id=i, points=[(x, y, 0, 0.5) for x, y in path],
+               pointer_type="pen", pressure_reported=False)
+        for i, path in enumerate(bars)
+    ]
+    tags, _ = _tag_words(ink, lambda _: "#")
+    assert [(t.identity, t.attrs["review"]) for t in tags] == [("=", "pending")]
+    assert tags[0].attrs["ocr_identity"] == "#"
+    assert _tag_words(ink, lambda _: "", text="#")[0][0].identity == "#"
+
+
 def test_saber_keeps_stroke_ids_coordinates_and_pressure(tmp_path):
     archive_path = tmp_path / "sample.sba"
     note = {

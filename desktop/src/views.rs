@@ -207,7 +207,14 @@ impl Studio {
                     .pt_3()
                     .px_1()
                     .child(div().size_2().rounded_full().bg(rgb(MINT)))
-                    .child(muted("Local workspace").text_xs()),
+                    .child(
+                        muted(if bridge::remote().is_some() {
+                            "SSH workspace"
+                        } else {
+                            "Local workspace"
+                        })
+                        .text_xs(),
+                    ),
             )
     }
 
@@ -323,7 +330,11 @@ impl Studio {
                     .child(heading("Recent recordings"))
                     .child(button(
                         cx,
-                        "Open data folder",
+                        if bridge::remote().is_some() {
+                            "Local exports"
+                        } else {
+                            "Open data folder"
+                        },
                         I::ExternalLink,
                         false,
                         |_, _, _| {
@@ -357,7 +368,6 @@ impl Studio {
                 move |a, w, cx| {
                     a.guide = guide.into();
                     a.example.clear();
-                    a.ocr = false;
                     if !guide.is_empty() {
                         a.run(
                             json!({"action":"guide","guide":guide}),
@@ -369,7 +379,7 @@ impl Studio {
                 },
             ));
         }
-        for category in ["Prose", "Math", "Symbols"] {
+        for category in ["Prose", "Letters", "Joins", "Math", "Symbols"] {
             line = line.child(chip(cx, category, false, move |a, w, cx| {
                 a.run(
                     json!({"action":"prompt","category":category,"writer":value(&a.writer,cx),
@@ -394,7 +404,6 @@ impl Studio {
                 }
                 a.guide = guide;
                 a.example.clear();
-                a.ocr = false;
                 a.run(
                     json!({"action":"guide","guide":a.guide}),
                     "Loading guide",
@@ -422,46 +431,38 @@ impl Studio {
     }
 
     fn import(&self, cx: &mut Context<Self>) -> Div {
-        let mut form = card()
+        let mut panel = card()
+            .w_full()
+            .max_w(px(560.))
+            .items_center()
+            .py_8()
             .gap_4()
-            .child(strong("Original pen strokes"))
             .child(
                 row()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.path)))
-                    .child(button(cx, "Browse", I::FolderOpen, false, |a, w, cx| {
-                        a.choose(false, w, cx)
-                    })),
-            )
-            .child(muted(
-                "Saber archive (.sba), BSON note (.sbn2) or page-based legacy JSON (.sbn)",
-            ))
-            .child(strong("What did you copy?"))
-            .child(self.guides(cx));
-        if self.guide.is_empty() {
-            form = form.child(
-                row()
-                    .child(chip(cx, "Supplied text", !self.ocr, |a, _, _| {
-                        a.ocr = false
-                    }))
-                    .child(chip(cx, "Local OCR", self.ocr, |a, _, _| a.ocr = true)),
+                    .size_12()
+                    .justify_center()
+                    .rounded_xl()
+                    .bg(rgb(DEEP))
+                    .text_color(rgb(MINT))
+                    .child(icon(I::BookOpen)),
             );
-            if self.ocr {
-                form=form.child(muted("TrOCR Small runs on this computer. First use downloads weights. Dense pages can take minutes."));
-            } else {
-                form=form.child(Input::new(&self.prompt).h(px(108.))).child(muted("One line per written line. Separate pages with --- on its own line, or paste page JSON. Blank imports ink for manual tagging."));
-            }
+        if self.busy {
+            panel = panel
+                .child(heading("Adding your note…"))
+                .child(muted("Longer notes may take a few minutes."));
         } else {
-            form = form.child(self.reference()).child(muted(
-                "Each page is matched to this guide. Check the suggested groups in Review.",
-            ));
+            panel = panel
+                .child(heading("Add a note to your library"))
+                .child(button(
+                    cx,
+                    "Choose Saber note",
+                    I::FolderOpen,
+                    true,
+                    |a, w, cx| a.choose(false, w, cx),
+                ))
+                .child(muted(".sba, .sbn2 or .sbn").text_xs());
         }
-        flexible().child(col().id("import-form").flex_1().min_h_0().overflow_y_scroll().child(form)).child(row().justify_end()
-            .child(button(cx,"Import & review",I::ArrowRight,true,|a,w,cx|{
-                let path=value(&a.path,cx);
-                if path.trim().is_empty(){a.fail("Choose a Saber file first.");return;}
-                a.run(json!({"action":"import","path":path.trim(),"writer":value(&a.writer,cx),
-                    "text":if a.ocr{String::new()}else{value(&a.prompt,cx)},"ocr":a.ocr,"guide":a.guide}),"Importing native ink",w,cx);
-            })))
+        flexible().items_center().justify_center().child(panel)
     }
 
     fn capture(&self, cx: &mut Context<Self>) -> Div {
@@ -711,8 +712,28 @@ impl Studio {
                     } else {
                         0x94b6fc
                     })))
-                    .child(strong(t.identity.clone()).flex_1().truncate())
-                    .child(muted(format!("{} · {}", t.unit_type, t.stroke_ids.len())))
+                    .child(
+                        strong(
+                            if let Some(old) = t.attrs.get("ocr_identity").filter(|_| !t.approved())
+                            {
+                                format!("{old} → {}", t.identity)
+                            } else {
+                                t.identity.clone()
+                            },
+                        )
+                        .flex_1()
+                        .truncate(),
+                    )
+                    .child(muted(format!(
+                        "{}{} · {}",
+                        if t.approved() && t.attrs.contains_key("auto_verifier") {
+                            "Auto · "
+                        } else {
+                            ""
+                        },
+                        t.attrs.get("position").unwrap_or(&t.unit_type),
+                        t.stroke_ids.len()
+                    )))
                     .on_click(cx.listener(move |a, _, w, cx| {
                         if !a.busy {
                             a.select(Some(i), w, cx);
@@ -784,8 +805,14 @@ impl Studio {
 
     fn generate(&self, cx: &mut Context<Self>) -> Div {
         let mut body=flexible().child(card().p_4()
-            .child(muted("Build a bank from this writer’s approved ink. Unseen text can fall back to the built-in font."))
+            .child(muted("Use approved ink. Mixed words use the built-in font for missing letters."))
             .child(Input::new(&self.document).h(px(138.)))
+            .child(row().flex_wrap().child(muted("Lettering")).children(
+                [("Letters","letters"),("Groups","clusters"),("Context","context"),("Spacing","rhythm"),("Neural line","neural")].map(|(label,profile)|
+                    chip(cx,label,self.lettering==profile,move |a,_,_|a.lettering=profile)
+                )
+            ))
+            .when(self.lettering=="neural",|r|r.child(muted("Experimental • trains on verified prose and refines complete lines.")))
             .child(row().flex_wrap().child(muted("Insert drawing")).children(
                 ["Primitives","Free body","State machine","Flowchart","Organic"].map(|name|
                     chip(cx,name,false,move |a,w,cx|{
@@ -796,7 +823,7 @@ impl Studio {
             ))
             .child(row().flex_wrap()
                 .child(button(cx,"Build & render",I::ArrowRight,true,|a,w,cx|{
-                    a.run(json!({"action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx)}),"Building bank and rendering",w,cx);
+                    a.run(json!({"action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx),"lettering":a.lettering}),"Building bank and rendering",w,cx);
                 }))
                 .child(button(cx,"Compare photo",I::Eye,false,|a,w,cx|a.choose(true,w,cx)))
                 .when(self.photo.is_some(),|r|r.child(chip(cx,"Remove photo",false,|a,_,_|a.photo=None)))
@@ -849,9 +876,16 @@ impl Render for Studio {
             row()
                 .justify_between()
                 .child(heading(title).text_2xl())
-                .child(muted("hwclone   /   03").text_xs()),
+                .child(
+                    muted(
+                        bridge::remote()
+                            .map(|s| format!("SSH  /  {s}"))
+                            .unwrap_or_else(|| "hwclone   /   03".into()),
+                    )
+                    .text_xs(),
+                ),
         );
-        if !self.message.is_empty() {
+        if !self.message.is_empty() && !(self.tab == Tab::Import && self.busy) {
             content = content.child(
                 row()
                     .bg(rgb(if self.error { 0x482b31 } else { DEEP }))

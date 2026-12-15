@@ -63,6 +63,8 @@ class UnitBank:
     aug_shear: float = 0.05
     aug_rot_deg: float = 2.0
     aug_jitter: float = 0.015  # canonical units
+    lettering: str = "letters"
+    gaps: dict[str, float] = field(default_factory=dict)
     _items: dict[tuple[str, str], list[_Entry]] = field(default_factory=dict)
 
     # ---- building
@@ -90,6 +92,21 @@ class UnitBank:
 
     def identities(self, kind: str | None = None) -> list[str]:
         return sorted({i for (k, i) in self._items if kind is None or k == kind})
+
+    def tagged_widths(self) -> dict[str, float]:
+        """Measure reviewed lettering directly, without blending or alignment cuts."""
+        widths = {}
+        for (kind, text), entries in self._items.items():
+            if kind != "char" or not text.isascii() or not text.isalpha():
+                continue
+            values = [
+                float(np.ptp(np.vstack(e.strokes)[:, 0]))
+                for e in entries
+                if e.context.get("origin") == "tag"
+            ]
+            if values:
+                widths[text] = max(float(np.median(values)), 0.20) + 0.16
+        return widths
 
     def keys(self) -> list[tuple[str, str]]:
         return sorted(self._items)
@@ -120,6 +137,17 @@ class UnitBank:
         entries = self._candidates(identity, kind, require)
         if not entries:
             return None
+        if (
+            self.lettering in ("context", "rhythm", "neural")
+            and kind in ("char", "cluster")
+            and context
+        ):
+            scores = [
+                sum(e.context.get(k) == context[k] for k in ("prev", "next") if k in context)
+                for e in entries
+            ]
+            best = max(scores)
+            entries = [e for e, score in zip(entries, scores, strict=True) if score == best]
         p = self._weights(entries, context)
         i = int(rng.choice(len(entries), p=p))
         strokes = [s.copy() for s in entries[i].strokes]
@@ -192,11 +220,13 @@ class UnitBank:
                         "scale_mm": e.scale_mm,
                     }
                 )
-        np.savez_compressed(path, **arrays)
+        np.savez_compressed(path, allow_pickle=False, **arrays)
         doc = {
             "version": 1,
             "entries": meta,
             "params": {
+                "lettering": self.lettering,
+                "gaps": self.gaps,
                 "blend_prob": self.blend_prob,
                 "augment": self.augment,
                 "aug_scale": self.aug_scale,
@@ -222,6 +252,97 @@ class UnitBank:
                     _Entry(strokes, m["context"], m["mode"], m["sample_id"], m["scale_mm"])
                 )
         return bank
+
+
+def calibrate_lettering(units: list[UnitSample]) -> float | None:
+    """Re-anchor reviewed lettering when enough lowercase bodies give a physical scale.
+
+    Long sloping lines can more than double the height inferred from vertical
+    density. Use measured short letters instead, keeping the original paths.
+    """
+    letters = [
+        u
+        for u in units
+        if u.context.get("origin") == "tag"
+        and u.scale_mm
+        and u.unit_type in ("char", "word", "cluster")
+        and u.identity.isascii()
+        and u.identity.isalpha()
+    ]
+    bodies: dict[str, list[float]] = {}
+    for u in letters:
+        assert u.scale_mm is not None
+        if len(u.identity) == 1 and u.identity in "acemnorsuvwxz":
+            height = float(np.ptp(np.vstack(u.strokes)[:, 1])) * u.scale_mm
+            if 0.5 <= height <= 10:
+                bodies.setdefault(u.identity, []).append(height)
+    if len(bodies) < 5:
+        return None
+    xh = float(np.median([np.median(v) for v in bodies.values()]))
+    for u in letters:
+        assert u.scale_mm is not None
+        y = np.vstack(u.strokes)[:, 1]
+        if np.ptp(y) < 1e-6:
+            continue
+        bottom = -0.65 if any(c in "gjpqy" for c in u.identity) else 0.0
+        tall = any(c.isupper() or c in "bdfhijkl" for c in u.identity)
+        top = 1.8 if tall else 1.5 if "t" in u.identity else 1.0
+        ideal = (top - bottom) / np.ptp(y)
+        scale = float(np.clip(u.scale_mm / xh, 0.8 * ideal, 1.2 * ideal))
+        for s in u.strokes:
+            s[:, 0] *= scale
+            s[:, 1] = (s[:, 1] - y.min()) * scale + bottom
+        u.scale_mm /= scale
+    return xh
+
+
+def learn_rhythm(bank: UnitBank, units: list[UnitSample], xh: float | None) -> None:
+    """Keep observed pen lifts inside joined samples and estimate boundary spacing."""
+    from dataclasses import replace
+
+    gaps: dict[str, list[float]] = {}
+    for u in units:
+        if u.context.get("origin") != "tag":
+            continue
+        if (
+            u.unit_type == "word"
+            and 2 <= len(u.identity) <= 4
+            and u.identity.isalpha()
+            and len(u.strokes) < len(u.identity)
+        ):
+            bank.add(replace(u, unit_type="cluster"))
+        if xh and u.unit_type == "char" and "gap_mm" in u.context and "next" in u.context:
+            gap = float(u.context["gap_mm"]) / xh
+            for key in ("", u.identity, u.identity + u.context["next"]):
+                gaps.setdefault(key, []).append(gap)
+    if len(gaps.get("", [])) >= 8:
+        for key in sorted(gaps, key=len):
+            # Shrink rare pairs towards the left letter, then the writer.
+            prior = bank.gaps.get(key[:-1], 0.16)
+            weight = len(gaps[key]) / (len(gaps[key]) + 4)
+            bank.gaps[key] = float(
+                np.clip(prior + weight * (np.median(gaps[key]) - prior), 0.04, 0.42)
+            )
+
+
+def balance_words(units: list[UnitSample]) -> list[UnitSample]:
+    """Limit repeated automatic examples per spelling and mode, keeping every manual tag."""
+    ranked: dict[tuple[str, str], list[tuple[float, int]]] = {}
+    for i, unit in enumerate(units):
+        if unit.unit_type != "word" or not unit.context.get("auto_verifier"):
+            continue
+        scores = []
+        for key in ("tight_score", "padded_score", "second_score"):
+            if key in unit.context:
+                try:
+                    scores.append(float(unit.context[key]))
+                except ValueError:
+                    scores.append(0.0)
+        ranked.setdefault((unit.identity, unit.mode), []).append((min(scores, default=0), i))
+    discard = {
+        i for group in ranked.values() for _, i in sorted(group, key=lambda pair: -pair[0])[8:]
+    }
+    return [u for i, u in enumerate(units) if i not in discard]
 
 
 def build_bank(unit_samples: list[UnitSample], **kwargs) -> UnitBank:

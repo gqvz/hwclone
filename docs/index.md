@@ -7,7 +7,10 @@ Top level: [README](../README.md) (quickstart, DSL, CLI), [HUMAN_TODO](../HUMAN_
 
 | Doc | Contents |
 |---|---|
+| [cli.md](cli.md) | Rendering, Saber transcripts, training examples and command reference |
 | [capture.md](capture.md) | Native Studio, Saber, tablet input, prompts, review, drawing guides and storage |
+| [gpu-worker.md](gpu-worker.md) | CUDA, persistent workers, remote Studio and per-user libraries |
+| [saber-evaluation.md](saber-evaluation.md) | Native Saber collection, English handwriting evaluation and limitations |
 | [data.md](data.md) | Data pipeline: schema loading, cleaning, line splitting, normalisation, stats, coverage, alignment; IAM-OnDB layout and download steps |
 | [model.md](model.md) | Synthesis network, training/fine-tuning, unit bank, line style; pretraining hyperparameters and timings |
 | [layout.md](layout.md) | Parser, MathJax math layout, circuit and plot layout, page flow |

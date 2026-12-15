@@ -79,6 +79,8 @@ class TextMetrics:
                     ws.append(float(xs.max() - xs.min()) + 0.15)  # + side bearing
             if ws:
                 widths[ident] = float(statistics.median(ws))
+        if hasattr(bank, "tagged_widths"):
+            widths.update(bank.tagged_widths())
         return cls(widths)
 
 

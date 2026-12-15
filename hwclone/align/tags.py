@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from hwclone.data.clean import clean_strokes_by_id
-from hwclone.data.gates import allow_tag, is_photo_import
+from hwclone.data.gates import allow_tag
 from hwclone.data.lines import split_lines
 from hwclone.data.normalize import estimate_baseline_and_xheight
 from hwclone.schema import Sample, Session, Tag
@@ -95,7 +95,9 @@ def _line_refs(
     return out, fb
 
 
-def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
+def units_from_tags(
+    sample: Sample, session: Session, *, clusters: bool = False
+) -> list[UnitSample]:
     """One :class:`UnitSample` per usable tag of ``sample``.
 
     - ``symbol``/``char``/``word``/``label``: canonical hw space. In ``symbols`` (drill) samples
@@ -107,11 +109,13 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
       px, "x1,y1;x2,y2"), else bbox-normalised to width 1 with y centred on 0.
     - ``line``/``curve``: chord frame (first point -> (0,0), last point -> (1,0)); closed shapes
       use the bbox width. ``scale_mm`` is the chord/bbox width in mm.
+    With clusters enabled, also emit contiguous runs of up to four adjacent tagged letters.
     Contexts copy the tag attrs plus ``sample_kind``. Unit ``t_s`` starts at 0, pressure NaN unless
     reported. Tags whose strokes were all discarded are skipped.
     """
     ppm = session.device.px_per_mm
-    if is_photo_import(sample):
+    eligible = [(k, tag) for k, tag in enumerate(sample.tags) if allow_tag(sample, tag)]
+    if not eligible:
         return []
     cleaned = clean_strokes_by_id(sample, session)
     if not cleaned:
@@ -119,9 +123,7 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
     line_refs, fallback = _line_refs(cleaned)
     drill = sample.kind == "symbols"
     tag_strokes: list[tuple[int, Tag, list[np.ndarray]]] = []
-    for k, tag in enumerate(sample.tags):
-        if not allow_tag(sample, tag):
-            continue
+    for k, tag in eligible:
         ss = [cleaned[i] for i in tag.stroke_ids if i in cleaned]
         if ss:
             tag_strokes.append((k, tag, ss))
@@ -137,6 +139,7 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
             drill_scale = float(np.median(keep)) / SYMBOL_HEIGHT
     rule = _ruled_baselines_mm(session)
     out: list[UnitSample] = []
+    letters = {}
     for k, tag, ss in tag_strokes:
         up = _flip(ss)
         ctx = dict(tag.attrs)
@@ -201,4 +204,59 @@ def units_from_tags(sample: Sample, session: Session) -> list[UnitSample]:
                 scale_mm=float(scale_mm),
             )
         )
+        if (
+            clusters
+            and tag.unit_type == "char"
+            and len(tag.identity) == 1
+            and tag.identity.isalpha()
+        ):
+            letters[min(tag.stroke_ids)] = (tag, ss, out[-1])
+    # Preserve runs of contiguous reviewed strokes only. Never bridge an
+    # unreviewed stroke, a pen return, or a drill's inter-letter space.
+    for tag, ss, unit in letters.values():
+        if not unit.scale_mm:
+            continue
+        run = list(ss)
+        text = tag.identity
+        for _ in range(3):
+            following = letters.get(max(tag.stroke_ids) + 1)
+            if following is None:
+                break
+            nxt, paths, other = following
+            x, y, r, b = _bbox(ss)
+            nx, ny, nr, nb = _bbox(paths)
+            height = min(b - y, nb - ny)
+            if nx - r > 0.75 * height or nx <= x:
+                other.context.setdefault("prev", "^")
+                if len(text) == 1:
+                    unit.context.setdefault("next", "$")
+            if (
+                height <= 0
+                or not -0.35 * height <= nx - r <= 0.50 * height
+                or nx <= x
+                or nr <= r
+                or min(b, nb) - max(y, ny) < 0.35 * height
+            ):
+                break
+            other.context.setdefault("prev", tag.identity)
+            if len(text) == 1:
+                unit.context.setdefault("next", nxt.identity)
+                unit.context["gap_mm"] = str(nx - r)
+            run.extend(paths)
+            text += nxt.identity
+            up = _flip(run)
+            left, bottom, _, _ = _bbox(up)
+            xy = [(a[:, :2] - [left, bottom]) / unit.scale_mm for a in up]
+            out.append(
+                UnitSample(
+                    identity=text,
+                    unit_type="cluster",
+                    strokes=_finish(xy, run),
+                    context={"origin": "tag", "prev": unit.context.get("prev", "")},
+                    mode=session.mode,
+                    sample_id=unit.sample_id,
+                    scale_mm=unit.scale_mm,
+                )
+            )
+            tag, ss = nxt, paths
     return out

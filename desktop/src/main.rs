@@ -39,7 +39,6 @@ struct Studio {
     kind: String,
     zoom: bool,
     surface: Surface,
-    path: Field,
     writer: Field,
     prompt: Field,
     transcript: Field,
@@ -47,7 +46,6 @@ struct Studio {
     document: Field,
     guide: String,
     example: Vec<Path2>,
-    ocr: bool,
     pad: Pad,
     device: String,
     pen: Option<tablet::Stream>,
@@ -55,6 +53,7 @@ struct Studio {
     clock: Instant,
     ppm: f32,
     mode: &'static str,
+    lettering: &'static str,
     output: Option<PathBuf>,
     photo: Option<PathBuf>,
 }
@@ -85,7 +84,6 @@ impl Studio {
             kind: "word".into(),
             zoom: false,
             surface: Default::default(),
-            path: field("Choose a Saber note or paste its path", "", 1),
             writer: field("Writer name", "me", 1),
             prompt: field("Paste the exact lines you will write…", "", 4),
             transcript: field("Page transcript, one written line per row", "", 3),
@@ -93,7 +91,6 @@ impl Studio {
             document: field("Write a Markdown document…", "", 6),
             guide: String::new(),
             example: vec![],
-            ocr: false,
             pad: Pad::default(),
             device: "Pointer".into(),
             pen: None,
@@ -101,6 +98,7 @@ impl Studio {
             clock: Instant::now(),
             ppm: 3.78,
             mode: "normal",
+            lettering: "letters",
             output: None,
             photo: None,
         };
@@ -112,7 +110,7 @@ impl Studio {
                 Ok(prompt) => app.run(
                     json!({"action":"import","path":source.canonicalize().unwrap_or(source),
                     "text":prompt.unwrap_or_default(),"writer":"me"}),
-                    "Importing native ink",
+                    "Importing your note…",
                     w,
                     cx,
                 ),
@@ -195,15 +193,29 @@ impl Studio {
                     w,
                     cx,
                 );
-                self.ocr = false;
                 self.guide.clear();
             }
             "render" => {
                 self.output = Some(PathBuf::from(data["output"].as_str().unwrap()));
                 self.message = format!(
-                    "{} units  •  {} recorded words used  •  {} page(s) saved as PDF and SVG",
-                    data["units"], data["recorded_words"], data["pages"]
+                    "{} recorded  •  {} assembled  •  {} mixed  •  {} font  •  {} page(s)",
+                    data["recorded_words"],
+                    data["composed_words"],
+                    data["mixed_words"],
+                    data["font_words"],
+                    data["pages"]
                 );
+                if let Some(letters) = data["missing_letters"].as_array().filter(|v| !v.is_empty())
+                {
+                    self.message.push_str("  •  Record: ");
+                    self.message.push_str(
+                        &letters
+                            .iter()
+                            .filter_map(|c| c.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    );
+                }
             }
             _ => {
                 let page: Page = serde_json::from_value(data)?;
@@ -213,7 +225,12 @@ impl Studio {
                     self.pad.clear();
                     self.device = "Pointer".into();
                 }
-                self.go(Tab::Review);
+                if action == "import" {
+                    self.go(Tab::Library);
+                    self.message = format!("Added “{}” to your library", page.info.title);
+                } else {
+                    self.go(Tab::Review);
+                }
                 self.page = Some(page);
                 self.zoom = false;
                 let next = self
@@ -237,7 +254,7 @@ impl Studio {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Open".into()),
+            prompt: Some(if photo { "Open" } else { "Import" }.into()),
         });
         cx.spawn_in(w, async move |this, cx| {
             let selected = picker.await;
@@ -247,8 +264,17 @@ impl Studio {
                         let path = paths[0].clone();
                         if photo {
                             app.photo = Some(path);
+                        } else if !path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+                            matches!(s.to_ascii_lowercase().as_str(), "sba" | "sbn" | "sbn2")
+                        }) {
+                            app.fail("Choose a Saber note ending in .sba, .sbn2 or .sbn.");
                         } else {
-                            fill(&app.path, path.to_string_lossy().into_owned(), w, cx);
+                            app.run(
+                                json!({"action":"import","path":path,"writer":value(&app.writer,cx)}),
+                                "Importing your note…",
+                                w,
+                                cx,
+                            );
                         }
                     }
                     Ok(Ok(_)) => {}

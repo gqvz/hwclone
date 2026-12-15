@@ -1,23 +1,19 @@
 # Studio: recording and review
 
-[Launch on Linux](../README.md#linux-studio). Studio uses GPUI with a local Python worker,
-one JSON request per process. `HWCLONE_PYTHON` overrides the checkout's `.venv/bin/python`.
+[Launch on Linux](../README.md#linux-studio). Studio uses GPUI with one persistent Python
+worker per session, local by default. `HWCLONE_PYTHON` overrides the checkout's `.venv/bin/python`.
+For a GPU workstation, see [SSH worker setup](gpu-worker.md).
 The library lives in `$XDG_DATA_HOME/hwclone` (default `~/.local/share/hwclone`).
 Set `HWCLONE_STUDIO` to a separate directory for testing. Back up `notes/`, including
 both `info.json` and `ink.json` in each recording folder.
 
 ## Saber
 
-1. Set the writer and writing mode before importing. Pick **Prose**, **Math** or
-   **Symbols** for a practice prompt, or supply your own. Write in Saber using the
-   same line breaks. Export the native `.sba` with pen strokes. Studio also reads
-   direct BSON `.sbn2` and page-based JSON `.sbn` (legacy support tested on fixtures).
-2. In **Import Saber**, choose the note. Use `---` on its own line between pages,
-   or paste `{"1":["First line","Second line"],"3":["A third page"]}`.
-   The latter leaves page 2 unlabelled. Blank entries in a line list can skip lines
-   when the list length matches the detected line count. Blank input skips recognition.
-   **Local OCR** uses TrOCR for English handwriting; first use downloads weights.
-   Supplied text bypasses OCR. No note upload is needed.
+1. Export a note from Saber with its original pen strokes. Choose your writer profile.
+2. Select **Import Saber → Choose Saber note** and pick the `.sba`, `.sbn2` or `.sbn`
+   file. Studio automatically adds it to the library. Words marked **Auto** are ready
+   to use. Open the note from the library if you want to make corrections.
+   In SSH mode the selected note goes to the worker host.
 3. In **Review**, select a suggestion and use **Focus** to check its strokes. Tap
    strokes to change the group, correct its type and identity, then approve. Remove
    an incorrect group before reassigning its strokes. Re-aligning replaces that
@@ -30,6 +26,78 @@ both `info.json` and `ink.json` in each recording folder.
    `source.md`, `model/`, PDF, per-page SVG and a first-page PNG under `output/`.
    Compare a photo visually in the preview. The photo stays in the GUI; legacy
    `photo-import` samples are excluded from the training pipeline.
+
+### Contextual OCR
+
+Studio automatically fits a small model to this writer's approved single-character groups
+on demand. Start with at least three examples each of `0`, `θ` and other
+single-character negatives outside `0 θ Q 4 d`. Include varied equations and
+several examples of `Q`, `4` and `d` for those classes. Use one or two pen paths
+per group. A new writer without enough examples still gets ordinary OCR.
+Review shows `old → new` for pending corrections. Approving a correction makes
+it available for the next fit; model suggestions do not train themselves.
+
+The row classifier skips likely large frames and axes before OCR. Fractions,
+scripts and mixed mathematical regions get geometry hints. These hints do not
+turn an equation into verified prose. Studio uses strict matching and retries
+unresolved words on provisioned GPU workers with TrOCR Base. The separate
+experimental CLI `--dual` mode uses TrOCR Large. In that mode both Small views must match at 0.60+
+and Large at 0.70+. A retry without a detached low edge mark needs 0.80+ on both
+Small views as well as the Large check. A removed mark remains in the native
+recording. The word bank keeps the top eight automatic examples per spelling
+and writing mode, plus all manually approved examples.
+
+For batch use, with a single writer's reviewed and pending recordings:
+
+```bash
+hwclone train context reviewed/*.json --writer Ann --out ann.npz
+hwclone verify-words incoming/*.json --context-model ann.npz --symbols-only --out suggestions
+hwclone verify-words incoming/*.json --context-model ann.npz --dual --out checked
+```
+
+`--symbols-only` needs no OCR weights. To use an explicit matching checkpoint
+instead of fitting from the Studio library, set `HWCLONE_CONTEXT_MODEL` to its
+path on the worker. The model refuses other writer IDs. For offline dual OCR,
+cache `microsoft/trocr-large-handwritten` at
+`e68501f437cd2587ae5d68ee457964cac824ddee` on that worker first.
+
+### Making new words look like your handwriting
+
+Use **Letters** twice to get lowercase and uppercase practice prompts. Copy each
+letter separately with a clear gap and preserve the line breaks. Inspect dots and
+crossbars before approving. A supplied line of at least three spaced single ASCII
+letters produces `char` suggestions. You can also tag individual letters manually.
+Five distinct short lowercase letters (e.g. a, c, e, n, o) give the bank a physical
+height reference. For consistent scale, keep page width and calibration consistent.
+
+Studio prefers recorded words. If an English word is missing and every letter has
+a reviewed example, Studio assembles it from those letters. It preserves trailing
+sentence punctuation. The result count distinguishes recorded words from assembled
+ones. **Mixed** means the font supplied only the missing letters, while **font**
+counts whole words drawn by the fallback font. Look for **Record:** after rendering
+and practice those letters, preserving case. Approximate character cuts from prose
+alignment aren't used to assemble words.
+
+### Lettering profiles
+
+In **Generate**, choose a profile before **Build & render**. Each step adds to the previous one:
+
+1. **Letters** (default): recorded words, then individual letter samples.
+2. **Groups**: reuse two to four adjacent reviewed characters in their original positions.
+3. **Context**: prefer examples with matching neighbors or word boundaries.
+4. **Spacing**: estimate gaps from nearby letters and reuse short, joined word tags inside
+   longer words. Use **Joins** in the prompt picker. Write each group naturally with
+   generous space between groups. Approve the complete group as one `word`; don't
+   cut a continuous stroke. For example, a single-stroke `re` can be reused in `remove`.
+   For gap learning, tag adjacent but unconnected characters in normal prose separately.
+5. **Neural line**: additionally train a small trajectory decoder on verified prose.
+   Requires at least one sufficiently detailed verified line. The decoder refines
+   interior points across a line while preserving its stroke endpoints and lifts.
+
+The CLI equivalents are `hwclone train bank --lettering letters|clusters|context|rhythm|neural`
+(pick one value, with the usual export paths and `--out`). For research, `hwclone
+sample-lines TEXT CHECKPOINT PDF` samples a synthesis checkpoint directly, without
+the bank or fallback. This expects plain text with explicit line breaks.
 
 ## Diagrams
 

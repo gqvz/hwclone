@@ -3,15 +3,78 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.ndimage import median_filter
 
 
 def _bbox(s: np.ndarray) -> tuple[float, float, float, float]:
     return float(s[:, 0].min()), float(s[:, 1].min()), float(s[:, 0].max()), float(s[:, 1].max())
 
 
+def _writing_rows(boxes, meds, heights, h_med):
+    """Recover dense, drifting prose rows from repeated pen returns to the left.
+
+    A single ascender can bridge two rows under vertical gap clustering. Only
+    trust pen order for long, consistently left-to-right runs. Reattach late
+    corrections and dots using the fitted baseline at their actual x.
+    """
+    if len(boxes) < 60:
+        return None
+    x = np.array([(b[0] + b[2]) / 2 for b in boxes])
+    width = np.ptp(x)
+    if width < 18 * h_med:
+        return None
+    # Ignore isolated excursions such as a delayed dot or correction. A
+    # short final word on a row can still end in a substantial vertical jump.
+    smooth_x = median_filter(x, size=5)
+    smooth_y = median_filter(meds, size=5)
+    cuts = (
+        np.flatnonzero((np.diff(smooth_x) < -0.25 * width) | (np.diff(smooth_y) > 1.65 * h_med)) + 1
+    )
+    if len(cuts) < 2 or len(cuts) * len(x) > 2_000_000:
+        return None
+    fits = []
+    for run in np.split(np.arange(len(x)), cuts):
+        corrections = np.flatnonzero(np.diff(smooth_y[run]) < -1.65 * h_med)
+        if len(corrections):
+            run = run[: corrections[0] + 1]
+        ids = run[(heights[run] >= 0.5 * h_med) & (heights[run] <= 2.5 * h_med)]
+        if len(ids) < 4:
+            continue
+        if np.ptp(x[ids]) < 3 * h_med or np.median(np.diff(x[ids])) <= 0:
+            return None
+        if np.ptp(x[ids]) < 0.4 * width:
+            fits.append(np.full_like(x, np.median(meds[ids])))
+            continue
+        # Estimate the initial slope robustly; a group of delayed strokes
+        # at the far end would otherwise dominate least squares.
+        left, _, right = np.array_split(ids[np.argsort(x[ids])], 3)
+        span = np.median(x[right]) - np.median(x[left])
+        if span < 3 * h_med:
+            return None
+        slope = (np.median(meds[right]) - np.median(meds[left])) / span
+        offset = np.median(meds[ids] - slope * x[ids])
+        ids = ids[np.abs(meds[ids] - slope * x[ids] - offset) < h_med]
+        if len(ids) < 4 or np.ptp(x[ids]) < 3 * h_med:
+            return None
+        slope, offset = np.polyfit(x[ids], meds[ids], 1)
+        if abs(slope) > 0.16:
+            return None
+        fits.append(slope * x + offset)
+    if len(fits) < 3 or np.any(np.diff(fits, axis=0) < 1.2 * h_med):
+        return None
+    dist = np.abs(np.array(fits) - meds)
+    if np.max(dist.min(axis=0)) > 1.8 * h_med:
+        return None
+    rows = [[] for _ in fits]
+    for i, row in enumerate(dist.argmin(axis=0)):
+        rows[row].append(i)
+    return rows if all(rows) else None
+
+
 def split_lines(strokes: list[np.ndarray]) -> list[list[np.ndarray]]:
     """Group strokes (mm, y down) into text lines, top to bottom.
 
+    Try pen-return detection for dense prose. Otherwise:
     1. "Main" strokes (bbox height between 0.5x and 2.5x the median height) are clustered by their
        y-median using a gap threshold of one median stroke height; descenders/ascenders move a
        median by less than that, so they stay in their line.
@@ -28,6 +91,9 @@ def split_lines(strokes: list[np.ndarray]) -> list[list[np.ndarray]]:
     meds = np.array([float(np.median(s[:, 1])) for s in strokes])
     positive = heights[heights > 1e-6]
     h_med = float(np.median(positive)) if len(positive) else 1.0
+    rows = _writing_rows(boxes, meds, heights, h_med)
+    if rows:
+        return [[strokes[i] for i in row] for row in rows]
     main = [i for i, h in enumerate(heights) if 0.5 * h_med <= h <= 2.5 * h_med]
     if not main:
         main = list(range(len(strokes)))
