@@ -155,6 +155,86 @@ def apply_layout_realism(page: Page, params: RealismParams, rng: np.random.Gener
     return pg
 
 
+def prose_rhythm(
+    words: list[list[np.ndarray]],
+    baseline: float,
+    xh: float,
+    pitch: float,
+    params: RealismParams,
+    rng: np.random.Generator,
+) -> tuple[int, np.ndarray] | None:
+    """Adjust finished word paths in place (y down). Return an optional pen false start.
+
+    Work on ink bounds after fitting/decoding: layout boxes do not predict the
+    visible gaps. Keep both line ends fixed and borrow any correction space
+    from the other gaps rather than overwriting text.
+    """
+    if len(words) < 2 or xh <= 0 or pitch <= 0:
+        return None
+    ink = [np.vstack(w) for w in words]
+    left = np.array([p[:, 0].min() for p in ink])
+    right = np.array([p[:, 0].max() for p in ink])
+    gaps = left[1:] - right[:-1]
+    if np.any(gaps <= 0):
+        return None
+
+    # A moving baseline follows the hand across multiple letters, not one
+    # independent translation per glyph. Leave headroom for adjacent lines.
+    strength = min(0.26, 1.35 * params.baseline_drift_mm_std / max(params.x_height_mm, 0.01))
+    knots = np.arange(left[0], right[-1] + 5 * xh, 5 * xh)
+    drift = np.clip(rng.normal(0, strength, len(knots)), -0.32, 0.32) * xh
+    spread = min(0.5, 1.8 * params.word_gap_std_mm / max(params.word_gap_mm, 0.01))
+    weights = rng.lognormal(0, spread, len(gaps))
+    # Bound the cumulative shift by redistributing only the available whitespace.
+    mean = gaps.mean()
+    nominal = min(1.2 * mean, xh * params.word_gap_mm / max(params.x_height_mm, 0.01))
+    floor = min(0.85 * mean, max(0.53 * nominal, 0.56 * mean))
+    ceiling = max(1.15 * mean, min(1.94 * nominal, 1.82 * mean))
+    target = gaps * weights
+    target *= gaps.sum() / target.sum()
+    target = np.clip(target, floor, ceiling)
+    residual = gaps.sum() - target.sum()
+    slack = ceiling - target if residual > 0 else target - floor
+    target += residual * slack / slack.sum()
+    rate = {"neat": 0.0, "normal": 0.005, "rushed": 0.012}[params.mode]
+    correction = None
+    if len(gaps) >= 6 and pitch >= 2 * xh and rng.random() < 1 - (1 - rate) ** len(gaps):
+        i = int(np.argmax(target))
+        spare = np.maximum(0, target - floor)
+        spare[i] = 0
+        reserve = max(0, 3.35 * xh - target[i])
+        if spare.sum() > reserve:
+            target -= spare * (reserve / spare.sum())
+            target[i] += reserve
+            correction = i + 1
+
+    offsets = np.r_[0, np.cumsum(target - gaps)]
+    mark = None
+    for i, (paths, points) in enumerate(zip(words, ink, strict=True)):
+        jitter = rng.normal(0, 0.53 * strength) * xh
+        delta = np.interp(points[:, 0], knots, drift) + jitter
+        # Limit vertical excursions without flattening individual strokes.
+        y = points[:, 1] - baseline
+        low = min(0, -0.66 * pitch - y.min())
+        high = max(0, 0.30 * pitch - y.max())
+        delta *= min(1, low / min(-1e-9, delta.min()), high / max(1e-9, delta.max()))
+        start = 0
+        for path in paths:
+            path[:, 0] += offsets[i]
+            path[:, 1] += delta[start : start + len(path)]
+            start += len(path)
+        if i == correction:
+            # A short looping cross-out, advancing and then returning across itself.
+            t = np.linspace(0, 1, 65)
+            phase = t * rng.uniform(5, 9) * math.pi
+            x = 2.44 - 1.55 * np.abs(2 * t - 1) + 0.31 * np.sin(phase)
+            y = 0.46 + 0.46 * np.cos(phase + 2 * t) + 0.17 * t
+            x = np.r_[x, 2.78, 0.53]
+            y = np.r_[y, 0.21, 0.78]
+            mark = np.array([left[i] + offsets[i], baseline]) - xh * np.column_stack([x, y])
+    return None if correction is None or mark is None else (correction, mark)
+
+
 # ----------------------------------------------------------------------------- fatigue
 def _smooth_noise(n: int, rng: np.random.Generator, k: int = 7) -> np.ndarray:
     raw = rng.normal(0.0, 1.0, (n + 2 * k, 2))

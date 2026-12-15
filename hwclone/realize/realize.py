@@ -6,13 +6,14 @@ import hashlib
 import logging
 import warnings
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from hwclone.realize import fit, procedural
-from hwclone.realize.realism import RealismParams, apply_fatigue, apply_layout_realism
+from hwclone.realize.realism import RealismParams, apply_fatigue, apply_layout_realism, prose_rhythm
 from hwclone.types import (
     InkDocument,
     InkPage,
@@ -203,6 +204,7 @@ def realize(
     total = sum(len(p.units) for p in pages)
     ordinal = 0
     decoded_lines = 0
+    false_starts = 0
     out_pages: list[InkPage] = []
     for pi, page in enumerate(pages):
         ink = InkPage(page.width_mm, page.height_mm, [], page.ruling)
@@ -210,7 +212,8 @@ def realize(
         ctx.right_limit = max(
             [u.box.x1 for u in page.units if u.kind == "word"], default=page.width_mm
         )
-        for u in sorted(page.units, key=lambda u: u.order):
+        ordered = sorted(page.units, key=lambda u: u.order)
+        for u in ordered:
             urng = _unit_rng(cfg.seed, pi, u.id)
             try:
                 strokes = _realize_unit(u, urng, ctx)
@@ -225,6 +228,39 @@ def realize(
             ink.strokes.extend(strokes)
         if resources.decoder is not None:
             decoded_lines += resources.decoder.decode(page.units, ink.strokes, params.x_height_mm)
+        if cfg.realism:
+            original = {u.id: u for u in page_model.pages[pi].units}
+            by_id: dict[str | None, list[PenStroke]] = {}
+            for stroke in ink.strokes:
+                by_id.setdefault(stroke.unit_id, []).append(stroke)
+            additions: dict[str | None, list[PenStroke]] = {}
+            for group, run in groupby(ordered, key=lambda unit: unit.group):
+                if not (group or "").startswith("text"):
+                    continue
+                units = list(run)
+                if any(u.kind != "word" or u.id not in by_id for u in units):
+                    continue
+                first = original[units[0].id]
+                xh = _xh(first, ctx)
+                pitch = page.ruling.line_spacing_mm if page.ruling else 3 * xh
+                rhythm_rng = _unit_rng(cfg.seed, pi, "rhythm:" + first.id)
+                mark = prose_rhythm(
+                    [[s.points for s in by_id[u.id]] for u in units],
+                    _baseline(first),
+                    xh,
+                    pitch,
+                    params,
+                    rhythm_rng,
+                )
+                if mark is not None:
+                    index, path = mark
+                    u = units[index]
+                    additions[u.id] = _pen(fit.to4([path]), u, rhythm_rng, ctx)
+                    false_starts += 1
+            if additions:
+                ink.strokes = [
+                    s for uid, strokes in by_id.items() for s in additions.get(uid, []) + strokes
+                ]
         out_pages.append(ink)
     meta = dict(page_model.meta)
     meta.update(
@@ -237,6 +273,7 @@ def realize(
         composed_words=ctx.composed_words,
         clusters=ctx.clusters,
         decoded_lines=decoded_lines,
+        false_starts=false_starts,
         mixed_words=ctx.mixed_words,
         font_words=ctx.font_words,
         missing_letters=sorted(ctx.missing_letters),

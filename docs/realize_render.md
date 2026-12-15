@@ -69,6 +69,14 @@ whole (0.3 mm) so wires stay attached. `apply_fatigue(strokes, progress, params,
 strength 1: size +4 % (about group centroid), +0.06 rad slant, 0.06 mm smooth wobble, 0.25 mm sag, +25 % speed;
 all monotone in `progress`. `realize` calls it per unit with progress = unit's rank in the document.
 
+After decoding, `prose_rhythm` measures the actual gaps in each contiguous prose run.
+It redistributes that space without moving the line ends, and bends the baseline
+gradually across letters using the writer's measured drift. Normal and rushed modes
+occasionally use spare gap space for a crossed-out pen start. Neat mode omits these
+marks. They are generated pen paths, included in plotter output and counted in
+`InkDocument.meta["false_starts"]`, not edits to the text or training samples.
+`realism=False` disables the pass.
+
 ## render
 `render_pdf(doc, path, paper="ruled"|"plain"|"grid", pen_width_mm=0.45, pressure_to_width=True, ink=...)`:
 reportlab, vector, page size from each InkPage, y-flipped (user unit = mm). Pressure -> width

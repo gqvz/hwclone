@@ -391,6 +391,34 @@ def test_mode_scales_noise():
     assert RealismParams.from_stats(s, "rushed").baseline_drift_mm_std == 0.5
 
 
+def test_prose_rhythm_preserves_line_extent_and_reserves_space_for_marks():
+    from hwclone.realize.realism import prose_rhythm
+
+    params = RealismParams.from_stats(StyleStats(), "rushed")
+    rng = np.random.default_rng(12)
+    starts = 0
+    for _ in range(60):
+        words = [[np.array([[x, 80.0], [x + 8, 80.0]])] for x in range(20, 170, 10)]
+        mark = prose_rhythm(words, 80, 2.6, 8, params, rng)
+        ink = np.array([w[0] for w in words])
+        assert ink[0, 0, 0] == 20 and ink[-1, 1, 0] == pytest.approx(168)
+        gaps = ink[1:, 0, 0] - ink[:-1, 1, 0]
+        assert gaps.min() > 1 and np.ptp(gaps) > 0
+        assert np.ptp(ink[:, :, 1]) > 0
+        if mark is not None:
+            starts += 1
+            i, path = mark
+            assert ink[i - 1, 1, 0] < path[:, 0].min() < path[:, 0].max() < ink[i, 0, 0]
+    assert 0 < starts < 60
+
+
+def test_neat_prose_has_no_false_starts():
+    units = [word(str(i), "word", 20 + 10 * i, 80, w=7.6, order=i) for i in range(15)]
+    doc = realize(one_page(units), res(), RealizeConfig(seed=5, mode="neat"))
+    assert doc.meta["false_starts"] == 0
+    assert len(doc.pages[0].strokes) == 2 * len(units)
+
+
 def test_fatigue_monotone():
     t = np.linspace(0, 1, 40)
     base = [
