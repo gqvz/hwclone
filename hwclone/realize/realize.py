@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hwclone.realize import fit, procedural
-from hwclone.realize.realism import RealismParams, apply_fatigue, apply_layout_realism, prose_rhythm
+from hwclone.realize.realism import (
+    RealismParams,
+    apply_fatigue,
+    apply_layout_realism,
+    freehand_curve,
+    prose_rhythm,
+    tilt_sign,
+)
 from hwclone.types import (
     InkDocument,
     InkPage,
@@ -213,8 +220,19 @@ def realize(
             [u.box.x1 for u in page.units if u.kind == "word"], default=page.width_mm
         )
         ordered = sorted(page.units, key=lambda u: u.order)
+        axes: dict[str, list[tuple[int, float]]] = {}
+        if cfg.realism:
+            for unit in ordered:
+                if not (unit.group or "").startswith("plot:") or unit.path is None:
+                    continue
+                if unit.identity in {"axis-x", "axis-y"}:
+                    dim = 1 if unit.identity == "axis-x" else 0
+                    axes.setdefault(unit.group or "", []).append((dim, unit.path[0, dim]))
         for u in ordered:
             urng = _unit_rng(cfg.seed, pi, u.id)
+            if u.kind == "curve" and u.group in axes and u.path is not None:
+                sweep = _unit_rng(cfg.seed, pi, "sweep:" + u.id)
+                u.path = freehand_curve(u.path, sweep, cfg.mode, axes[u.group])
             try:
                 strokes = _realize_unit(u, urng, ctx)
             except Exception as e:
@@ -608,6 +626,12 @@ def _component(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
     box = u.box
     if two:
         canon = learned or fit.to4(procedural.two_terminal(ident))
+        if ctx.cfg.realism and not learned:
+            if ident == "capacitor_polar":
+                tilt_sign(canon[-2:], rng, ctx.cfg.mode)
+            elif ident == "vsource":
+                tilt_sign(canon[-3:-1], rng, ctx.cfg.mode)
+                tilt_sign(canon[-1:], rng, ctx.cfg.mode)
         a = u.attrs
         start = tuple(a["start"]) if a.get("start") is not None else (box.x, box.y + box.h / 2)
         end = tuple(a["end"]) if a.get("end") is not None else (box.x1, box.y + box.h / 2)
@@ -630,6 +654,9 @@ def _component(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
                 canon.append(b)
         else:
             canon = proc4
+            if ctx.cfg.realism and ident == "opamp":
+                tilt_sign(canon[-3:-1], rng, ctx.cfg.mode)
+                tilt_sign(canon[-1:], rng, ctx.cfg.mode)
         page = fit.place_multi(
             canon,
             frame,

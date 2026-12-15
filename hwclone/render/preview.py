@@ -8,7 +8,12 @@ from hwclone.types import InkPage
 
 
 def raster_page(
-    page: InkPage, *, ballpoint: bool, pixels_per_mm: int = 6, pen_width_mm: float = 0.45
+    page: InkPage,
+    *,
+    ballpoint: bool,
+    pixels_per_mm: int = 6,
+    pen_width_mm: float = 0.45,
+    ruled: bool = True,
 ) -> Image.Image:
     def rgb(colour):
         return tuple(round(255 * channel) for channel in colour)
@@ -19,7 +24,7 @@ def raster_page(
     source = round(page.width_mm * scale), round(page.height_mm * scale)
     image = Image.new("RGB", source, rgb(PAPER))
     draw = ImageDraw.Draw(image)
-    rows, _, margin = paper_lines(page, "ruled")
+    rows, _, margin = paper_lines(page, "ruled" if ruled else "plain")
     for y in rows:
         draw.line((0, y * scale, image.width, y * scale), fill=rgb(RULE_RGB), width=3)
     if margin is not None:

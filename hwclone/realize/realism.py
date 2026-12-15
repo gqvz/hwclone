@@ -155,6 +155,53 @@ def apply_layout_realism(page: Page, params: RealismParams, rng: np.random.Gener
     return pg
 
 
+def tilt_sign(paths: list[np.ndarray], rng: np.random.Generator, mode: str) -> None:
+    """Rotate a nearly level operator about its centre, preserving natural slants."""
+    if not paths:
+        return
+    bar = max(paths, key=lambda p: np.ptp(p[:, 0]))
+    dx, dy = bar[-1, :2] - bar[0, :2]
+    if abs(dx) < 1e-6 or abs(dy / dx) > 0.05:
+        return
+    target = rng.choice([-1, 1]) * rng.uniform(0.055, 0.095) * _MODE_NOISE[mode]
+    angle = target - math.atan(dy / dx)
+    c, s = math.cos(angle), math.sin(angle)
+    xy = np.vstack(paths)[:, :2]
+    centre = (xy.min(0) + xy.max(0)) / 2
+    for path in paths:
+        path[:, :2] = (path[:, :2] - centre) @ [[c, s], [-s, c]] + centre
+
+
+def freehand_curve(
+    xy: np.ndarray, rng: np.random.Generator, mode: str, axes: list[tuple[int, float]]
+) -> np.ndarray:
+    """Vary the sweep between fixed endpoints, extrema and axis crossings (mm)."""
+    if len(xy) < 3:
+        return xy
+    delta = np.diff(xy, axis=0)
+    arc = np.r_[0, np.cumsum(np.linalg.norm(delta, axis=1))]
+    fixed = np.zeros(len(xy), dtype=bool)
+    fixed[[0, -1]] = True
+    fixed[1:-1] = delta[:-1, 1] * delta[1:, 1] <= 0
+    for dim, value in axes:
+        d = xy[:, dim] - value
+        crossing = d[:-1] * d[1:] <= 0
+        fixed[:-1] |= crossing
+        fixed[1:] |= crossing
+    # Ease into each anchor rather than creating a kink at the grid.
+    before = np.maximum.accumulate(np.where(fixed, arc, 0))
+    after = np.minimum.accumulate(np.where(fixed, arc, arc[-1])[::-1])[::-1]
+    t = np.minimum(1, np.minimum(arc - before, after - arc) / 8)
+    phase = rng.uniform(0, 2 * np.pi, 3)
+    drift = 0.78 * np.sin(arc / 7 + phase[0]) + 0.36 * np.sin(arc / 3.6 + phase[1])
+    drift += 0.12 * np.sin(arc / 1.8 + phase[2])
+    normal = np.gradient(xy, axis=0)[:, ::-1] * [-1, 1]
+    normal /= np.maximum(1e-8, np.linalg.norm(normal, axis=1, keepdims=True))
+    # Keep a levelling-off curve from acquiring conspicuous extra peaks.
+    drift *= np.clip(0.18 + 1.5 * np.abs(normal[:, 0]), 0, 1)
+    return xy + normal * (drift * t**2 * (3 - 2 * t) * _MODE_NOISE[mode])[:, None]
+
+
 def prose_rhythm(
     words: list[list[np.ndarray]],
     baseline: float,

@@ -33,9 +33,10 @@ In **Generate**, set either or both switches before **Build & render**. Both sta
 
 - **Ballpoint pen** adds tapered strokes, angle-dependent width and ink variation.
   Turn it off for uniform strokes.
-- **Scanned copy** gives the PDF and first-page preview a camera-captured look:
-  subtle perspective and page curl, uneven illumination, edge shadows, grain
-  and slight focus blur. Each page is a raster image at about 305 dpi, so the
+- **Scanned copy** simulates a phone photo of an exercise book in the PDF and
+  first-page preview. It adds a date/page box, grey ruling, faint reverse-side
+  ink, page curl, uneven colour and light, shadows, grain and soft focus.
+  Each page is a raster image at about 305 dpi, so the
   PDF no longer contains editable vector strokes. The individual SVGs keep the
   selected pen style without the camera effects.
 
