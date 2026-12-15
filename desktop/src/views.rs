@@ -804,6 +804,40 @@ impl Studio {
     }
 
     fn generate(&self, cx: &mut Context<Self>) -> Div {
+        let messiness = row().flex_wrap().child(muted("Messiness")).children(
+            [
+                [
+                    "Corrections · Off",
+                    "Corrections · Light",
+                    "Corrections · Medium",
+                    "Corrections · Heavy",
+                ],
+                [
+                    "Drift · Off",
+                    "Drift · Light",
+                    "Drift · Medium",
+                    "Drift · Heavy",
+                ],
+                [
+                    "Speed · Off",
+                    "Speed · Light",
+                    "Speed · Medium",
+                    "Speed · Heavy",
+                ],
+                ["Ink · Off", "Ink · Light", "Ink · Medium", "Ink · Heavy"],
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, labels)| {
+                let level = self.messiness[i];
+                chip(cx, labels[level], level != 0, move |a, _, _| {
+                    a.messiness[i] = (level + 1) % labels.len();
+                    if i == 3 && a.messiness[i] != 0 {
+                        a.ballpoint = true;
+                    }
+                })
+            }),
+        );
         let finish = row()
             .flex_wrap()
             .gap_4()
@@ -816,6 +850,9 @@ impl Studio {
                     .disabled(self.busy)
                     .on_click(cx.listener(|a, enabled, _, cx| {
                         a.ballpoint = *enabled;
+                        if !a.ballpoint {
+                            a.messiness[3] = 0;
+                        }
                         cx.notify();
                     })),
             )
@@ -850,12 +887,15 @@ impl Studio {
                     })
                 )
             ))
+            .child(messiness)
             .child(finish)
             .child(row().flex_wrap()
                 .child(button(cx,"Build & render",I::ArrowRight,true,|a,w,cx|{
                     a.run(json!({
                         "action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx),
-                        "lettering":a.lettering,"ballpoint":a.ballpoint,"scanned_copy":a.scanned_copy
+                        "lettering":a.lettering,"ballpoint":a.ballpoint,"scanned_copy":a.scanned_copy,
+                        "messiness":{"corrections":a.messiness[0],"drift":a.messiness[1],
+                                     "speed":a.messiness[2],"ink":a.messiness[3]}
                     }),"Building bank and rendering",w,cx);
                 }))
                 .child(button(cx,"Compare photo",I::Eye,false,|a,w,cx|a.choose(true,w,cx)))

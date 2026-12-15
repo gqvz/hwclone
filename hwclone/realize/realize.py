@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hwclone.realize import fit, procedural
+from hwclone.realize.messiness import Messiness, roughen_line
 from hwclone.realize.realism import (
     RealismParams,
     apply_fatigue,
@@ -52,6 +53,7 @@ class RealizeConfig:
     seed: int = 0
     pen_width_mm: float = 0.45
     speed_from_stats: bool = True
+    messiness: Messiness = field(default_factory=Messiness)
 
 
 @dataclass
@@ -182,6 +184,7 @@ class _Ctx:
         self.missing_letters: set[str] = set()
         self.prev_word: dict[str, tuple[float, float, float, bool]] = {}
         self.right_limit = float("inf")
+        self.edits: dict[str, int] = {}
 
     def note(self, key: str) -> None:
         self.fallbacks[key] = self.fallbacks.get(key, 0) + 1
@@ -220,6 +223,7 @@ def realize(
             [u.box.x1 for u in page.units if u.kind == "word"], default=page.width_mm
         )
         ordered = sorted(page.units, key=lambda u: u.order)
+        page_start = ordinal
         axes: dict[str, list[tuple[int, float]]] = {}
         if cfg.realism:
             for unit in ordered:
@@ -251,7 +255,10 @@ def realize(
             by_id: dict[str | None, list[PenStroke]] = {}
             for stroke in ink.strokes:
                 by_id.setdefault(stroke.unit_id, []).append(stroke)
-            additions: dict[str | None, list[PenStroke]] = {}
+            effects = cfg.messiness
+            active = any(vars(effects).values())
+            positions = {u.id: page_start + i for i, u in enumerate(ordered)}
+            rebuild = False
             for group, run in groupby(ordered, key=lambda unit: unit.group):
                 if not (group or "").startswith("text"):
                     continue
@@ -269,16 +276,28 @@ def realize(
                     pitch,
                     params,
                     rhythm_rng,
+                    false_starts=not effects.corrections,
                 )
+                if active:
+                    roughen_line(
+                        [by_id[u.id] for u in units],
+                        _baseline(first),
+                        xh,
+                        pitch,
+                        positions[first.id] / max(1, total - 1),
+                        effects,
+                        _unit_rng(cfg.seed, pi, "mess:" + first.id),
+                        ctx.edits,
+                    )
+                    rebuild = True
                 if mark is not None:
                     index, path = mark
                     u = units[index]
-                    additions[u.id] = _pen(fit.to4([path]), u, rhythm_rng, ctx)
+                    by_id[u.id][:0] = _pen(fit.to4([path]), u, rhythm_rng, ctx)
+                    rebuild = True
                     false_starts += 1
-            if additions:
-                ink.strokes = [
-                    s for uid, strokes in by_id.items() for s in additions.get(uid, []) + strokes
-                ]
+            if rebuild:
+                ink.strokes = [s for strokes in by_id.values() for s in strokes]
         out_pages.append(ink)
     meta = dict(page_model.meta)
     meta.update(
@@ -292,6 +311,7 @@ def realize(
         clusters=ctx.clusters,
         decoded_lines=decoded_lines,
         false_starts=false_starts,
+        edits=ctx.edits,
         mixed_words=ctx.mixed_words,
         font_words=ctx.font_words,
         missing_letters=sorted(ctx.missing_letters),
@@ -364,7 +384,7 @@ def _context(u: Unit, ctx: _Ctx) -> dict[str, str]:
     return c
 
 
-def _compose_letters(text: str, rng, ctx: _Ctx) -> list[np.ndarray] | None:
+def _compose_letters(text: str, rng, ctx: _Ctx, edit_rng=None) -> list[np.ndarray] | None:
     """Use explicit character tags, never the approximate cuts of prose alignment."""
     from hwclone.model.bank import UnitBank
     from hwclone.model.word_synth import HersheyWordSynth
@@ -426,6 +446,37 @@ def _compose_letters(text: str, rng, ctx: _Ctx) -> list[np.ndarray] | None:
         advance = (x1 - x0) * scale
         if advance > 2.5 * len(c):
             return None
+        # Trace over a writer's actual n/a before finishing an h/o. Work in
+        # the known glyph box rather than guessing letter cuts in whole words.
+        if (
+            edit_rng is not None
+            and c in ("h", "o")
+            and edit_rng.random() < (0.012 * ctx.cfg.messiness.corrections**2)
+        ):
+            wrong = "n" if c == "h" else "a"
+            if bank.has(wrong, "char", require=required):
+                trace = fit.to4(
+                    bank.sample(wrong, "char", context=context, rng=edit_rng, require=required)
+                    or []
+                )
+                if trace and _valid_word(trace, wrong):
+                    lx, ly, rx, ry = fit.bbox(trace)
+                    if min(rx - lx, ry - ly) > 0.05:
+                        height = (y1 - y0) * (
+                            edit_rng.uniform(0.55, 0.68)
+                            if c == "h"
+                            else edit_rng.uniform(0.86, 1.04)
+                        )
+                        shift = edit_rng.uniform(-0.065, 0.065) * (x1 - x0)
+                        shear = edit_rng.uniform(-0.1, 0.1)
+                        for a in trace:
+                            a[:, 0] = x0 + (a[:, 0] - lx) * (x1 - x0) / (rx - lx)
+                            a[:, 1] = y0 + (a[:, 1] - ly) * height / (ry - ly)
+                            a[:, 0] += shift + shear * (a[:, 1] - y0)
+                        glyph = trace + glyph
+                        key = f"{wrong}_to_{c}"
+                        ctx.edits[key] = ctx.edits.get(key, 0) + 1
+                        edit_rng = None
         for a in glyph:
             a[:, 0] = (a[:, 0] - x0) * scale + cursor
             a[:, 1] = (a[:, 1] - y0) * scale + bottom
@@ -459,7 +510,10 @@ def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
             strokes = fit.to4(recorded)
             ctx.recorded_words += 1
     if strokes is None and source is not None:
-        strokes = _compose_letters(text, rng, ctx)
+        edit_rng = None
+        if ctx.cfg.realism and ctx.cfg.messiness.corrections and (u.group or "").startswith("text"):
+            edit_rng = _unit_rng(ctx.cfg.seed, 0, "overwrite:" + u.id)
+        strokes = _compose_letters(text, rng, ctx, edit_rng)
     if strokes and suffix:
         marks = fit.to4(_hershey_word(suffix, rng, ctx.cfg.mode, ctx.cfg.bias))
         if marks:

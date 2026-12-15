@@ -320,6 +320,7 @@ def _bank(root: Path, paths: list[Path], writer: str, profile: str) -> tuple[Pat
 
 def _render(root: Path, req: dict, library: list[dict]) -> dict:
     from hwclone.cli import _build_ink, _page_path
+    from hwclone.realize.messiness import Messiness
     from hwclone.render.pdf import render_pdf
     from hwclone.render.preview import raster_page
     from hwclone.render.scan import render_scan
@@ -338,12 +339,20 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     shutil.copytree(cached, model)
     doc = run / "source.md"
     doc.write_text(req["text"], encoding="utf-8")
+    effects = Messiness(**req.get("messiness", {}))
     ink, _, resources = _build_ink(
-        doc, model, 0, req.get("mode", "normal"), 0.6, "ruled", resources=_resources(cached)
+        doc,
+        model,
+        0,
+        req.get("mode", "normal"),
+        0.6,
+        "ruled",
+        resources=_resources(cached),
+        messiness=effects,
     )
     if resources.units is None:
         raise ValueError("Unable to load the generated unit bank.")
-    ballpoint = req.get("ballpoint", False)
+    ballpoint = req.get("ballpoint", False) or bool(effects.ink)
     if req.get("scanned_copy", False):
         render_scan(ink, run / "document.pdf", run / "preview.png", ballpoint=ballpoint)
     else:

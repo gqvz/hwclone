@@ -150,6 +150,18 @@ def test_saber_to_review_to_recorded_word_output(tmp_path):
     assert (folder / "document.pdf").read_bytes().startswith(b"%PDF")
     assert "<polyline" in (folder / "document.svg").read_text()
     assert (folder / "preview.png").read_bytes().startswith(b"\x89PNG")
+    messy = dispatch(
+        tmp_path,
+        dict(
+            action="render",
+            writer="Ann",
+            text="Hi there Hi",
+            messiness=dict(corrections=3, drift=2, speed=1, ink=2),
+        ),
+    )
+    assert messy["cache_hit"]
+    assert "<polygon" in (Path(messy["output"]) / "document.svg").read_text()
+    assert (Path(messy["output"]) / "source.md").read_text() == "Hi there Hi"
     for ballpoint in (False, True):
         previews = []
         for scanned in (False, True):

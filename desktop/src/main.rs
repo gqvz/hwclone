@@ -56,6 +56,7 @@ struct Studio {
     lettering: &'static str,
     ballpoint: bool,
     scanned_copy: bool,
+    messiness: [usize; 4],
     output: Option<PathBuf>,
     photo: Option<PathBuf>,
 }
@@ -103,6 +104,7 @@ impl Studio {
             lettering: "letters",
             ballpoint: false,
             scanned_copy: false,
+            messiness: [0; 4],
             output: None,
             photo: None,
         };

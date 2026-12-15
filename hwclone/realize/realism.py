@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 
 import numpy as np
 
+from hwclone.realize.messiness import scribble
 from hwclone.types import Page, PenStroke, StyleStats, Unit
 
 _MODE_NOISE = {"neat": 0.6, "normal": 1.0, "rushed": 1.5}
@@ -209,6 +210,8 @@ def prose_rhythm(
     pitch: float,
     params: RealismParams,
     rng: np.random.Generator,
+    *,
+    false_starts: bool = True,
 ) -> tuple[int, np.ndarray] | None:
     """Adjust finished word paths in place (y down). Return an optional pen false start.
 
@@ -245,7 +248,12 @@ def prose_rhythm(
     target += residual * slack / slack.sum()
     rate = {"neat": 0.0, "normal": 0.005, "rushed": 0.012}[params.mode]
     correction = None
-    if len(gaps) >= 6 and pitch >= 2 * xh and rng.random() < 1 - (1 - rate) ** len(gaps):
+    if (
+        false_starts
+        and len(gaps) >= 6
+        and pitch >= 2 * xh
+        and rng.random() < 1 - (1 - rate) ** len(gaps)
+    ):
         i = int(np.argmax(target))
         spare = np.maximum(0, target - floor)
         spare[i] = 0
@@ -271,14 +279,8 @@ def prose_rhythm(
             path[:, 1] += delta[start : start + len(path)]
             start += len(path)
         if i == correction:
-            # A short looping cross-out, advancing and then returning across itself.
-            t = np.linspace(0, 1, 65)
-            phase = t * rng.uniform(5, 9) * math.pi
-            x = 2.44 - 1.55 * np.abs(2 * t - 1) + 0.31 * np.sin(phase)
-            y = 0.46 + 0.46 * np.cos(phase + 2 * t) + 0.17 * t
-            x = np.r_[x, 2.78, 0.53]
-            y = np.r_[y, 0.21, 0.78]
-            mark = np.array([left[i] + offsets[i], baseline]) - xh * np.column_stack([x, y])
+            size = rng.uniform([1.65, 0.76], [2.40, 1.16])
+            mark = [left[i] + offsets[i] - 0.48 * xh, baseline] - xh * size * scribble(rng)
     return None if correction is None or mark is None else (correction, mark)
 
 

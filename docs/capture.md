@@ -43,6 +43,24 @@ In **Generate**, set either or both switches before **Build & render**. Both sta
 The switches only affect output. They reuse the same writer bank. In SSH mode,
 update the worker's `hwclone/` directory as well as the desktop client.
 
+### Messiness
+
+In **Generate**, click each control to cycle **Off → Light → Medium → Heavy**.
+Off keeps the profile's original rhythm and occasional false starts. The four
+controls add effects independently on the next **Build & render**:
+
+- **Corrections** adds crossed-out false starts, zigzags, loops, dense fills,
+  corrections above or after a word, caret insertions and partial retracing.
+  With suitable tagged letters, an `h` can be written over an `n` or an `o`
+  over an `a`. Edits use generated ink; the source and bank stay intact.
+- **Drift** varies spacing between lines, the baseline, letter height and slant.
+- **Speed** progressively accelerates the writing and joins nearby pen strokes.
+- **Ink** varies pressure along strokes and between words. It turns on
+  **Ballpoint pen**; switching back to uniform strokes resets Ink to Off.
+
+The line effects skip equations, diagrams and lines containing inline math.
+The same document, bank, settings and seed reproduce the same marks.
+
 ### Contextual OCR
 
 Studio automatically fits a small model to this writer's approved single-character groups

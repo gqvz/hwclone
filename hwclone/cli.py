@@ -127,11 +127,13 @@ def _build_ink(
     paper: str,
     *,
     resources=None,
+    messiness=None,
 ):
     """Document -> parse -> layout -> realize. Returns (InkDocument, PageModel, Resources)."""
     from hwclone.layout.config import LayoutConfig
     from hwclone.layout.engine import layout_document
     from hwclone.layout.parser import parse_document
+    from hwclone.realize.messiness import Messiness
     from hwclone.realize.realize import RealizeConfig, Resources, realize
     from hwclone.types import ModeT
 
@@ -164,7 +166,13 @@ def _build_ink(
     typer.echo(f"layout: {len(page_model.pages)} page(s)")
     if mode not in ("neat", "normal", "rushed"):
         raise ValueError("Unknown writing mode")
-    ink = realize(page_model, res, RealizeConfig(bias=bias, mode=cast(ModeT, mode), seed=seed))
+    ink = realize(
+        page_model,
+        res,
+        RealizeConfig(
+            bias=bias, mode=cast(ModeT, mode), seed=seed, messiness=messiness or Messiness()
+        ),
+    )
     n = sum(len(p.strokes) for p in ink.pages)
     typer.echo(f"realized {n} pen strokes")
     return ink, page_model, res
