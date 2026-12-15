@@ -12,6 +12,7 @@ from hwclone.render.common import (
     paper_lines,
     stroke_runs,
 )
+from hwclone.render.pen import INK, PAPER, footprint
 from hwclone.types import InkDocument
 
 
@@ -32,7 +33,7 @@ def render_svg(
     paper: str = "ruled",
     pen_width_mm: float = 0.45,
     pressure_to_width: bool = True,
-    ink: tuple[float, float, float] = (0.05, 0.1, 0.35),
+    ink: tuple[float, float, float] = INK,
 ) -> str:
     """Render one page of ``doc`` as an SVG string (and write it to ``path`` if given)."""
     if paper not in PAPERS:
@@ -43,7 +44,7 @@ def render_svg(
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:g}mm" height="{H:g}mm" '
         f'viewBox="0 0 {W:g} {H:g}">',
-        f'<rect x="0" y="0" width="{W:g}" height="{H:g}" fill="#fdfdf8"/>',
+        f'<rect x="0" y="0" width="{W:g}" height="{H:g}" fill="{_hex(PAPER)}"/>',
     ]
     hs, vs, margin = paper_lines(pg, paper)
     if hs or vs:
@@ -61,16 +62,17 @@ def render_svg(
         f'<g fill="none" stroke="{_hex(ink)}" stroke-linecap="round" stroke-linejoin="round">'
     )
     for s in pg.strokes:
-        runs = stroke_runs(s, pen_width_mm, pressure_to_width)
-        if len(runs) == 1:
-            pts, w = runs[0]
+        if pressure_to_width:
+            mark = footprint(s, pen_width_mm, ink)
+            if mark is not None:
+                pts, colour = mark
+                out.append(f'<polygon points="{_pts(pts)}" stroke="none" fill="{_hex(colour)}"/>')
+            continue
+        for pts, w in stroke_runs(s, pen_width_mm, False):
+            coords = _pts(pts)
             if len(pts) == 1:
-                pts = [pts[0], (pts[0][0] + 1e-3, pts[0][1])]
-            out.append(f'<polyline points="{_pts(pts)}" stroke-width="{w:.3f}"/>')
-        elif runs:
-            out.append("<g>")
-            out += [f'<polyline points="{_pts(pts)}" stroke-width="{w:.3f}"/>' for pts, w in runs]
-            out.append("</g>")
+                coords += f" {pts[0][0] + 1e-3:.3f},{pts[0][1]:.3f}"
+            out.append(f'<polyline points="{coords}" stroke-width="{w:.3f}"/>')
     out += ["</g>", "</svg>"]
     text = "\n".join(out)
     if path is not None:

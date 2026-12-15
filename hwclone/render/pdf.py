@@ -15,7 +15,23 @@ from hwclone.render.common import (
     paper_lines,
     stroke_runs,
 )
-from hwclone.types import InkDocument
+from hwclone.render.pen import INK, PAPER, footprint
+from hwclone.types import InkDocument, PenStroke
+
+
+def draw_pen(c: canvas.Canvas, stroke: PenStroke, width: float, ink=INK) -> None:
+    """Draw a ballpoint stroke in top-left millimetre coordinates."""
+    mark = footprint(stroke, width, ink)
+    if mark is None:
+        return
+    points, colour = mark
+    c.setFillColorRGB(*colour)
+    path = c.beginPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    path.close()
+    c.drawPath(path, stroke=0, fill=1, fillMode=1)
 
 
 def render_pdf(
@@ -25,7 +41,7 @@ def render_pdf(
     paper: str = "ruled",
     pen_width_mm: float = 0.45,
     pressure_to_width: bool = True,
-    ink: tuple[float, float, float] = (0.05, 0.1, 0.35),
+    ink: tuple[float, float, float] = INK,
 ) -> Path:
     """Write ``doc`` as a multi-page vector PDF (one page per InkPage, mm page sizes, y flipped)."""
     if paper not in PAPERS:
@@ -41,6 +57,8 @@ def render_pdf(
         c.saveState()
         c.translate(0, pg.height_mm * mm)
         c.scale(mm, -mm)  # now: user units = mm, origin top-left, y down
+        c.setFillColorRGB(*PAPER)
+        c.rect(0, 0, pg.width_mm, pg.height_mm, stroke=0, fill=1)
         c.setLineCap(1)
         c.setLineJoin(1)
         hs, vs, margin = paper_lines(pg, paper)
@@ -57,6 +75,9 @@ def render_pdf(
             c.line(margin, 0, margin, pg.height_mm)
         c.setStrokeColorRGB(*ink)
         for s in pg.strokes:
+            if pressure_to_width:
+                draw_pen(c, s, pen_width_mm, ink)
+                continue
             for pts, w in stroke_runs(s, pen_width_mm, pressure_to_width):
                 c.setLineWidth(w)
                 p = c.beginPath()

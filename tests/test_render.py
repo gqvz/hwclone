@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from hwclone.render import common, render_pdf, render_svg
+from hwclone.render.pen import Pen, footprint
 from hwclone.types import InkDocument, InkPage, PenStroke, Ruling
 
 
@@ -58,17 +59,16 @@ def test_pdf_rejects_bad_input(tmp_path):
         render_pdf(InkDocument([]), tmp_path / "x.pdf")
 
 
-def test_svg_parses_and_has_polylines(tmp_path):
+def test_svg_parses_and_has_ink_outlines(tmp_path):
     out = tmp_path / "a.svg"
     s = render_svg(make_doc(2), out, page=1)
     assert out.read_text() == s
     root = ET.fromstring(s)
     ns = "{http://www.w3.org/2000/svg}"
     assert root.get("viewBox") == "0 0 210 297"
-    polys = list(root.iter(ns + "polyline"))
-    assert len(polys) >= 3
-    widths = {float(p.get("stroke-width")) for p in polys}
-    assert len(widths) > 1  # pressure -> several widths
+    polys = list(root.iter(ns + "polygon"))
+    assert len(polys) == 3
+    assert all(p.get("fill") != "none" for p in polys)
     assert list(root.iter(ns + "rect"))
 
 
@@ -80,9 +80,33 @@ def test_svg_papers_and_no_pressure():
     assert ruled.count("<line") > plain.count("<line") == 0
     assert grid.count("<line") > ruled.count("<line")
     ET.fromstring(grid)
-    root = ET.fromstring(render_svg(d, pen_width_mm=0.6, paper="plain"))
+    root = ET.fromstring(render_svg(d, pen_width_mm=0.6, paper="plain", pressure_to_width=False))
     ns = "{http://www.w3.org/2000/svg}"
     assert {p.get("stroke-width") for p in root.iter(ns + "polyline")} == {"0.600"}
+
+
+def test_ballpoint_release_angle_and_pressure():
+    points = np.array([[0.0, 0.0], [8.0, 0.0]])
+
+    def widths(angle, pressure):
+        stroke = PenStroke(points.copy(), pressure=np.full(2, pressure))
+        outline, _ = footprint(stroke, 0.45, pen=Pen(angle_deg=angle, grain=0))
+        assert np.array_equal(stroke.points, points)
+        x, y = outline.T
+        return np.ptp(y[(x > 3) & (x < 5)]), np.ptp(y[x >= 7.99])
+
+    body, tip = widths(90, 0.7)
+    assert 0 < tip < body * 0.45
+    assert widths(0, 0.7)[0] < body
+    assert widths(90, 0.2)[0] < body
+
+
+def test_ballpoint_degenerate_paths_and_retracing():
+    assert footprint(PenStroke(np.empty((0, 2))), 0.45) is None
+    for points in [np.ones((4, 2)), np.array([[0, 0], [1, 0], [1, 0], [0, 0]])]:
+        stroke = PenStroke(points, pressure=np.full(len(points), np.nan))
+        outline, _ = footprint(stroke, 0.45)
+        assert np.isfinite(outline).all() and np.ptp(outline[:, 1]) > 0
 
 
 def test_stroke_runs_merging():

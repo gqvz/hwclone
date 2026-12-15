@@ -319,10 +319,9 @@ def _bank(root: Path, paths: list[Path], writer: str, profile: str) -> tuple[Pat
 
 
 def _render(root: Path, req: dict, library: list[dict]) -> dict:
-    from PIL import Image, ImageDraw
-
     from hwclone.cli import _build_ink, _page_path
     from hwclone.render.pdf import render_pdf
+    from hwclone.render.preview import render_preview
     from hwclone.render.svg import render_svg
 
     writer = req["writer"]
@@ -346,14 +345,7 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     render_pdf(ink, run / "document.pdf")
     for i in range(len(ink.pages)):
         render_svg(ink, _page_path(run / "document.svg", i), page=i)
-    page = ink.pages[0]
-    im = Image.new("RGB", (round(page.width_mm * 6), round(page.height_mm * 6)), "#fffef8")
-    pen = ImageDraw.Draw(im)
-    for stroke in page.strokes:
-        points = [(float(x) * 6, float(y) * 6) for x, y in stroke.points]
-        if points:
-            pen.line(points + [points[-1]], width=3, fill="#152458")
-    im.save(run / "preview.png")
+    render_preview(ink.pages[0], run / "preview.png")
     return {
         "output": str(run),
         "cache_hit": hit,

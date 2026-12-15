@@ -148,7 +148,7 @@ def test_saber_to_review_to_recorded_word_output(tmp_path):
     bank = UnitBank.load(folder / "model/bank.npz")
     assert bank.identities("word") == ["Hi"]
     assert (folder / "document.pdf").read_bytes().startswith(b"%PDF")
-    assert "<polyline" in (folder / "document.svg").read_text()
+    assert "<polygon" in (folder / "document.svg").read_text()
     assert (folder / "preview.png").read_bytes().startswith(b"\x89PNG")
     assert note.read_bytes() == original
     path = tmp_path / "notes" / key / "ink.json"

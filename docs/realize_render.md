@@ -79,10 +79,24 @@ marks. They are generated pen paths, included in plotter output and counted in
 
 ## render
 `render_pdf(doc, path, paper="ruled"|"plain"|"grid", pen_width_mm=0.45, pressure_to_width=True, ink=...)`:
-reportlab, vector, page size from each InkPage, y-flipped (user unit = mm). Pressure -> width
-`pen * (0.6 + 0.8 p)`, widths quantised to 0.02 mm and consecutive equal-width segments merged into one path
-(round caps/joins). Ruled paper: light-blue lines at the page ruling spacing (aligned with `first_line_y_mm`),
+ReportLab vector output, page size from each InkPage, y-flipped (user unit = mm).
+Ruled paper: light-blue lines at the page ruling spacing (aligned with `first_line_y_mm`),
 red margin line 3 mm left of `margin_left_mm`; grid: 5 mm.
 
 `render_svg(doc, path=None, *, page=0, paper=..., pen_width_mm=..., pressure_to_width=True, ink=...) -> str`:
-viewBox in mm, background rect, `<polyline>` per run (`<g>` of runs when pressure varies).
+viewBox in mm, background rect, one filled `<polygon>` per pen stroke by default.
+
+### Shared pen finish
+
+PDF, SVG and the Studio preview use the same `render.pen.footprint` in page millimetres.
+The default `BALLPOINT` template simulates an angled elliptical contact patch. The width
+depends on direction, pressure and speed. Strokes settle onto the paper and thin out
+at lift-off; dots stay round. Edge and colour variation are deterministic. Missing
+pressure and speed use nominal values. `pressure_to_width=False` selects uniform
+centre lines with round caps instead (SVG `<polyline>`).
+
+[S. Teitel's scanned lecture notes](https://www.pas.rochester.edu/~stte/phy218S19/lectures/lect01.pdf)
+served as a visual reference for line weight and texture. The pen settings are
+heuristics, not measured tablet tilt or pressure from the scans. No scans enter the
+writer bank. The effect changes exported ink only; the plotter follows the original
+centre lines and handles physical pen contact separately.
