@@ -148,8 +148,29 @@ def test_saber_to_review_to_recorded_word_output(tmp_path):
     bank = UnitBank.load(folder / "model/bank.npz")
     assert bank.identities("word") == ["Hi"]
     assert (folder / "document.pdf").read_bytes().startswith(b"%PDF")
-    assert "<polygon" in (folder / "document.svg").read_text()
+    assert "<polyline" in (folder / "document.svg").read_text()
     assert (folder / "preview.png").read_bytes().startswith(b"\x89PNG")
+    for ballpoint in (False, True):
+        previews = []
+        for scanned in (False, True):
+            rendered = dispatch(
+                tmp_path,
+                dict(
+                    action="render",
+                    writer="Ann",
+                    text="Hi",
+                    ballpoint=ballpoint,
+                    scanned_copy=scanned,
+                ),
+            )
+            assert rendered["cache_hit"]
+            output = Path(rendered["output"])
+            svg = (output / "document.svg").read_text()
+            assert ("<polygon" if ballpoint else "<polyline") in svg
+            pdf = (output / "document.pdf").read_bytes()
+            assert (b"/DCTDecode" in pdf) == scanned
+            previews.append((output / "preview.png").read_bytes())
+        assert previews[0] != previews[1]
     assert note.read_bytes() == original
     path = tmp_path / "notes" / key / "ink.json"
     assert not build_line_samples([load_export(path)])

@@ -27,6 +27,21 @@ both `info.json` and `ink.json` in each recording folder.
    Compare a photo visually in the preview. The photo stays in the GUI; legacy
    `photo-import` samples are excluded from the training pipeline.
 
+### Page effects
+
+In **Generate**, set either or both switches before **Build & render**. Both start off.
+
+- **Ballpoint pen** adds tapered strokes, angle-dependent width and ink variation.
+  Turn it off for uniform strokes.
+- **Scanned copy** gives the PDF and first-page preview a camera-captured look:
+  subtle perspective and page curl, uneven illumination, edge shadows, grain
+  and slight focus blur. Each page is a raster image at about 305 dpi, so the
+  PDF no longer contains editable vector strokes. The individual SVGs keep the
+  selected pen style without the camera effects.
+
+The switches only affect output. They reuse the same writer bank. In SSH mode,
+update the worker's `hwclone/` directory as well as the desktop client.
+
 ### Contextual OCR
 
 Studio automatically fits a small model to this writer's approved single-character groups

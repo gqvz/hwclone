@@ -321,7 +321,8 @@ def _bank(root: Path, paths: list[Path], writer: str, profile: str) -> tuple[Pat
 def _render(root: Path, req: dict, library: list[dict]) -> dict:
     from hwclone.cli import _build_ink, _page_path
     from hwclone.render.pdf import render_pdf
-    from hwclone.render.preview import render_preview
+    from hwclone.render.preview import raster_page
+    from hwclone.render.scan import render_scan
     from hwclone.render.svg import render_svg
 
     writer = req["writer"]
@@ -342,10 +343,14 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     )
     if resources.units is None:
         raise ValueError("Unable to load the generated unit bank.")
-    render_pdf(ink, run / "document.pdf")
+    ballpoint = req.get("ballpoint", False)
+    if req.get("scanned_copy", False):
+        render_scan(ink, run / "document.pdf", run / "preview.png", ballpoint=ballpoint)
+    else:
+        render_pdf(ink, run / "document.pdf", pressure_to_width=ballpoint)
+        raster_page(ink.pages[0], ballpoint=ballpoint).save(run / "preview.png")
     for i in range(len(ink.pages)):
-        render_svg(ink, _page_path(run / "document.svg", i), page=i)
-    render_preview(ink.pages[0], run / "preview.png")
+        render_svg(ink, _page_path(run / "document.svg", i), page=i, pressure_to_width=ballpoint)
     return {
         "output": str(run),
         "cache_hit": hit,

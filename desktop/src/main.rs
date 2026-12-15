@@ -54,6 +54,8 @@ struct Studio {
     ppm: f32,
     mode: &'static str,
     lettering: &'static str,
+    ballpoint: bool,
+    scanned_copy: bool,
     output: Option<PathBuf>,
     photo: Option<PathBuf>,
 }
@@ -99,6 +101,8 @@ impl Studio {
             ppm: 3.78,
             mode: "normal",
             lettering: "letters",
+            ballpoint: false,
+            scanned_copy: false,
             output: None,
             photo: None,
         };

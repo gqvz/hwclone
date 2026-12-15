@@ -1,5 +1,5 @@
 use super::*;
-use gpui_component::{Icon, IconName as I, input::Input};
+use gpui_component::{Disableable, Icon, IconName as I, input::Input, switch::Switch};
 
 const BG: u32 = 0x15181e;
 const PANEL: u32 = 0x20242c;
@@ -804,6 +804,35 @@ impl Studio {
     }
 
     fn generate(&self, cx: &mut Context<Self>) -> Div {
+        let finish = row()
+            .flex_wrap()
+            .gap_4()
+            .child(muted("Page effects"))
+            .child(
+                Switch::new("ballpoint")
+                    .label("Ballpoint pen")
+                    .tooltip("Vary the ink with pressure, pen angle and lift-off.")
+                    .checked(self.ballpoint)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|a, enabled, _, cx| {
+                        a.ballpoint = *enabled;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Switch::new("scanned-copy")
+                    .label("Scanned copy")
+                    .tooltip("Simulate photographed paper in the PDF and preview. SVG stays clean.")
+                    .checked(self.scanned_copy)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|a, enabled, _, cx| {
+                        a.scanned_copy = *enabled;
+                        cx.notify();
+                    })),
+            )
+            .when(self.scanned_copy, |r| {
+                r.child(muted("Image PDF · clean SVG"))
+            });
         let mut body=flexible().child(card().p_4()
             .child(muted("Use approved ink. Mixed words use the built-in font for missing letters."))
             .child(Input::new(&self.document).h(px(138.)))
@@ -821,9 +850,13 @@ impl Studio {
                     })
                 )
             ))
+            .child(finish)
             .child(row().flex_wrap()
                 .child(button(cx,"Build & render",I::ArrowRight,true,|a,w,cx|{
-                    a.run(json!({"action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx),"lettering":a.lettering}),"Building bank and rendering",w,cx);
+                    a.run(json!({
+                        "action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx),
+                        "lettering":a.lettering,"ballpoint":a.ballpoint,"scanned_copy":a.scanned_copy
+                    }),"Building bank and rendering",w,cx);
                 }))
                 .child(button(cx,"Compare photo",I::Eye,false,|a,w,cx|a.choose(true,w,cx)))
                 .when(self.photo.is_some(),|r|r.child(chip(cx,"Remove photo",false,|a,_,_|a.photo=None)))
