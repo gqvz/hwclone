@@ -25,11 +25,15 @@ def layout_drawing(
     metrics = metrics or TextMetrics()
     src = src.strip()
     try:
-        if src.startswith("{"):
+        if src.startswith("<"):
+            from hwclone.layout.svg import svg_geometry
+
+            paths, labels = svg_geometry(src, cfg, metrics)
+        elif src.startswith("{"):
             data = json.loads(src)
             if not isinstance(data, dict) or set(data) - {"paths", "labels"}:
                 raise DrawingError("drawing JSON must contain paths and optional labels")
-            paths = data.get("paths")
+            paths = data.get("paths", [])
             labels = data.get("labels", [])
         else:
             elements = reference(src)

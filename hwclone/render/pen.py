@@ -25,6 +25,23 @@ class Pen:
 
 
 BALLPOINT = Pen()
+CENTRE_FILL = 0.95
+
+
+def pen_core(stroke: PenStroke, width: float, colour, fill: float):
+    """Lay ink along the centreline even where a doubled-back outline cancels."""
+    xy = stroke.points
+    if len(xy) < 2:
+        return None
+    arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    if arc[-1] < width:
+        return None
+    # Keep the fine entry and lift-off clear of the rounded centre stroke.
+    lo, hi = width * 0.24, arc[-1] - min(0.32 * arc[-1], width * 0.85)
+    samples = np.r_[lo, arc[(arc > lo) & (arc < hi)], hi]
+    path = np.column_stack([np.interp(samples, arc, v) for v in xy.T])
+    tint = tuple(c * fill + paper * (1 - fill) for c, paper in zip(colour, PAPER, strict=True))
+    return path, width * 0.38, tint
 
 
 def _samples(values: np.ndarray | None, keep: np.ndarray, default: float) -> np.ndarray:

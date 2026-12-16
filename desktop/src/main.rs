@@ -5,6 +5,7 @@ mod views;
 
 use bridge::{Info, Page};
 use gpui::{prelude::*, *};
+use gpui_component::slider::SliderState;
 use gpui_component::{Root, Theme, ThemeMode, input::InputState};
 use ink::{Fit, Pad, Path2, Surface};
 use serde_json::{Value, json};
@@ -55,6 +56,7 @@ struct Studio {
     mode: &'static str,
     lettering: &'static str,
     ballpoint: bool,
+    centre_fill: Entity<SliderState>,
     scanned_copy: bool,
     messiness: [usize; 4],
     output: Option<PathBuf>,
@@ -63,6 +65,14 @@ struct Studio {
 
 impl Studio {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let centre_fill = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(1.)
+                .default_value(95.)
+        });
+        cx.observe(&centre_fill, |_, _, cx| cx.notify()).detach();
         let mut field = |placeholder: &'static str, default: &'static str, rows: usize| {
             cx.new(|cx| {
                 let input = InputState::new(w, cx)
@@ -103,6 +113,7 @@ impl Studio {
             mode: "normal",
             lettering: "letters",
             ballpoint: false,
+            centre_fill,
             scanned_copy: false,
             messiness: [0; 4],
             output: None,

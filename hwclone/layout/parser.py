@@ -161,7 +161,9 @@ def parse_document(text: str) -> Document:
                 blocks.append(CircuitBlock(src))
             elif lang == "plot":
                 blocks.append(PlotBlock(src))
-            elif lang == "drawing":
+            elif lang in {"drawing", "svg"}:
+                if lang == "svg" and not src.lstrip().startswith("<"):
+                    raise ValueError("Paste an <svg> document inside the svg block.")
                 blocks.append(DrawingBlock(src))
             elif src.strip():
                 blocks.append(Paragraph([TextRun(" ".join(s.strip() for s in body if s.strip()))]))

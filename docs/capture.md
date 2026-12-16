@@ -32,6 +32,8 @@ both `info.json` and `ink.json` in each recording folder.
 In **Generate**, set either or both switches before **Build & render**. Both start off.
 
 - **Ballpoint pen** adds tapered strokes, angle-dependent width and ink variation.
+  **Centre fill** sets the ink in the middle of the stroke from 0% (dry) to
+  100% (solid), default 95%. It applies to the preview, PDF, SVG and scans.
   Turn it off for uniform strokes.
 - **Scanned copy** simulates a phone photo of an exercise book in the PDF and
   first-page preview. It adds a date/page box, grey ruling, faint reverse-side
@@ -60,6 +62,24 @@ controls add effects independently on the next **Build & render**:
 
 The line effects skip equations, diagrams and lines containing inline math.
 The same document, bank, settings and seed reproduce the same marks.
+
+### Choosing where corrections go
+
+Use these optional, single-word markers in prose. They work with Corrections
+off. The source keeps the markup; the page shows only handwriting.
+
+| Source | On paper |
+| --- | --- |
+| `the {{insert:small}} house` | A caret between “the” and “house”, with “small” above it |
+| `{{fix:form\|from}}` | “form” struck through, followed by “from” |
+| `{{strike:very}} cold` | A single line through “very” |
+| `{{scribble:old}} new` | A varied scribble over “old” |
+
+Keep markers separated from other words by spaces. Punctuation can follow
+the closing braces. A marked prose line skips automatic corrections. Unmarked
+lines still follow the selected profile and Corrections level. Automatic marks
+use seeded placement and space checks, not language understanding. No LLM
+is called; an external editor can supply the same markup.
 
 ### Contextual OCR
 
@@ -153,6 +173,23 @@ Generate accepts a guide name (`Primitives`, `Free body`, `State machine`, `Flow
 
 Approved lines and curves inform the drawing style. The document supplies the geometry;
 Studio doesn't infer engineering connections or biological structures from freehand ink.
+
+**Insert drawing → SVG** inserts an editable example. Replace it with inline
+SVG in a fenced `svg` block, for example:
+
+```svg
+<svg viewBox="0 0 200 110">
+  <path d="M10 90 H190 M30 100 V5 M30 70 C90 70 65 15 132 15 S165 60 190 60"/>
+  <circle cx="132" cy="15" r="3"/>
+  <text x="132" y="7" text-anchor="middle">peak</text>
+</svg>
+```
+
+Paths, basic shapes and transformed groups become single-pen outlines, and
+simple text becomes horizontal handwriting. Each move starts a fresh pen
+stroke. The geometry is fitted proportionally; CSS styling, fills and font
+choices are not reproduced. Expand references and convert complex objects
+to paths first. Embedded images, links and scripts are rejected.
 
 ## Intuos hardware check
 

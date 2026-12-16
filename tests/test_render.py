@@ -109,6 +109,20 @@ def test_ballpoint_degenerate_paths_and_retracing():
         assert np.isfinite(outline).all() and np.ptp(outline[:, 1]) > 0
 
 
+def test_centre_fill_changes_ink_but_not_geometry():
+    from hwclone.render.preview import raster_page
+
+    page = InkPage(20, 15, [PenStroke(np.array([[2.0, 4.0], [17.0, 4.0], [2.0, 4.0]]))])
+
+    def sample(fill):
+        img = raster_page(page, ballpoint=True, centre_fill=fill, pixels_per_mm=18)
+        return img.getpixel((180, 72))[0], img.getpixel((180, 80))
+
+    dry, medium, solid = map(sample, (0, 0.5, 1))
+    assert dry[0] > medium[0] > solid[0]
+    assert dry[1] == medium[1] == solid[1]
+
+
 def test_stroke_runs_merging():
     t = np.linspace(0, 1, 101)
     s = PenStroke(np.column_stack([t * 50, np.zeros(101)]), pressure=t)

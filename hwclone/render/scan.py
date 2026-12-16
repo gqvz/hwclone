@@ -9,6 +9,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
+from hwclone.render.pen import CENTRE_FILL
 from hwclone.render.preview import raster_page
 from hwclone.types import InkDocument, Ruling
 
@@ -131,14 +132,23 @@ def scan_page(ink: Image.Image, seed: int, ruling: Ruling, ppm: float) -> Image.
     return Image.fromarray(pixels)
 
 
-def render_scan(doc: InkDocument, path: Path, preview: Path, *, ballpoint: bool) -> None:
+def render_scan(
+    doc: InkDocument,
+    path: Path,
+    preview: Path,
+    *,
+    ballpoint: bool,
+    centre_fill: float = CENTRE_FILL,
+) -> None:
     """Embed each photographed page at its original physical size."""
     pdf = Canvas(str(path), pageCompression=1)
     pdf.setTitle("hwclone · Scanned copy")
     for index, page in enumerate(doc.pages):
         size = page.width_mm * mm, page.height_mm * mm
         pdf.setPageSize(size)
-        paper = raster_page(page, ballpoint=ballpoint, pixels_per_mm=12, ruled=False)
+        paper = raster_page(
+            page, ballpoint=ballpoint, pixels_per_mm=12, ruled=False, centre_fill=centre_fill
+        )
         scan = scan_page(paper, seed=index, ruling=page.ruling or Ruling(), ppm=12)
         jpeg = BytesIO()
         scan.save(jpeg, "JPEG", quality=87, subsampling=2)

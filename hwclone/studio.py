@@ -322,6 +322,7 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     from hwclone.cli import _build_ink, _page_path
     from hwclone.realize.messiness import Messiness
     from hwclone.render.pdf import render_pdf
+    from hwclone.render.pen import CENTRE_FILL
     from hwclone.render.preview import raster_page
     from hwclone.render.scan import render_scan
     from hwclone.render.svg import render_svg
@@ -340,6 +341,9 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
     doc = run / "source.md"
     doc.write_text(req["text"], encoding="utf-8")
     effects = Messiness(**req.get("messiness", {}))
+    centre_fill = float(req.get("centre_fill", CENTRE_FILL))
+    if not 0 <= centre_fill <= 1:
+        raise ValueError("Centre fill must be between 0 and 1.")
     ink, _, resources = _build_ink(
         doc,
         model,
@@ -354,12 +358,26 @@ def _render(root: Path, req: dict, library: list[dict]) -> dict:
         raise ValueError("Unable to load the generated unit bank.")
     ballpoint = req.get("ballpoint", False) or bool(effects.ink)
     if req.get("scanned_copy", False):
-        render_scan(ink, run / "document.pdf", run / "preview.png", ballpoint=ballpoint)
+        render_scan(
+            ink,
+            run / "document.pdf",
+            run / "preview.png",
+            ballpoint=ballpoint,
+            centre_fill=centre_fill,
+        )
     else:
-        render_pdf(ink, run / "document.pdf", pressure_to_width=ballpoint)
-        raster_page(ink.pages[0], ballpoint=ballpoint).save(run / "preview.png")
+        render_pdf(ink, run / "document.pdf", pressure_to_width=ballpoint, centre_fill=centre_fill)
+        raster_page(ink.pages[0], ballpoint=ballpoint, centre_fill=centre_fill).save(
+            run / "preview.png"
+        )
     for i in range(len(ink.pages)):
-        render_svg(ink, _page_path(run / "document.svg", i), page=i, pressure_to_width=ballpoint)
+        render_svg(
+            ink,
+            _page_path(run / "document.svg", i),
+            page=i,
+            pressure_to_width=ballpoint,
+            centre_fill=centre_fill,
+        )
     return {
         "output": str(run),
         "cache_hit": hit,

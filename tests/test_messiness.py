@@ -5,6 +5,36 @@ from hwclone.realize.messiness import Messiness, roughen_line
 from hwclone.types import PenStroke
 
 
+def test_text_directed_marks_replace_automatic_choices():
+    from hwclone.layout.engine import layout_document
+    from hwclone.layout.parser import parse_document
+    from hwclone.realize.realize import RealizeConfig, Resources, realize
+
+    source = "the {{insert:small}} house {{fix:form|from}} {{strike:very}} {{scribble:old}} town."
+    model = layout_document(parse_document(source))
+    units = model.pages[0].units
+    assert [u.identity for u in units] == [
+        "the",
+        "small",
+        "house",
+        "form",
+        "from",
+        "very",
+        "old",
+        "town.",
+    ]
+    assert units[3].group == units[4].group
+    for strength in (0, 3):
+        cfg = RealizeConfig(messiness=Messiness(corrections=strength))
+        ink = realize(model, Resources.default(), cfg)
+        assert ink.meta["edits"] == dict(insert=1, fix=1, strike=1, scribble=1)
+        assert ink.meta["false_starts"] == 0
+        strokes = ink.pages[0].strokes
+        words = [[s.points for s in strokes if s.unit_id == u.id] for u in units]
+        gap = np.vstack(words[2])[:, 0].min() - np.vstack(words[0])[:, 0].max()
+        assert gap < np.ptp(np.vstack(words[1][1:])[:, 0])
+
+
 def line(levels, seed, progress=1.0):
     words = []
     for i in range(12):
@@ -26,6 +56,12 @@ def test_edit_variety_preserves_line_and_word_order():
         seen.update(counts)
         right = 0
         for i, strokes in enumerate(words):
+            if "caret" in counts and len(strokes) == 4:
+                inserted = np.vstack([s.points for s in strokes[1:]])
+                following = min(s.points[:, 0].min() for s in words[i + 1])
+                assert following - right < np.ptp(inserted[:, 0])
+                assert inserted[:, 1].max() < strokes[0].points[:, 1].min()
+                strokes = strokes[:1]
             xy = np.vstack([s.points for s in strokes])
             assert xy[:, 0].min() > right
             right = xy[:, 0].max()

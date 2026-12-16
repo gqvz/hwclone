@@ -12,7 +12,7 @@ from hwclone.render.common import (
     paper_lines,
     stroke_runs,
 )
-from hwclone.render.pen import INK, PAPER, footprint
+from hwclone.render.pen import CENTRE_FILL, INK, PAPER, footprint, pen_core
 from hwclone.types import InkDocument
 
 
@@ -33,6 +33,7 @@ def render_svg(
     paper: str = "ruled",
     pen_width_mm: float = 0.45,
     pressure_to_width: bool = True,
+    centre_fill: float = CENTRE_FILL,
     ink: tuple[float, float, float] = INK,
 ) -> str:
     """Render one page of ``doc`` as an SVG string (and write it to ``path`` if given)."""
@@ -67,6 +68,13 @@ def render_svg(
             if mark is not None:
                 pts, colour = mark
                 out.append(f'<polygon points="{_pts(pts)}" stroke="none" fill="{_hex(colour)}"/>')
+                core = pen_core(s, pen_width_mm, colour, centre_fill)
+                if core is not None:
+                    xy, thickness, tint = core
+                    out.append(
+                        f'<polyline points="{_pts(xy)}" stroke="{_hex(tint)}" '
+                        f'stroke-width="{thickness:.3f}"/>'
+                    )
             continue
         for pts, w in stroke_runs(s, pen_width_mm, False):
             coords = _pts(pts)

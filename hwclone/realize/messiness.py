@@ -54,6 +54,52 @@ def _stroke(xy: np.ndarray, uid: str | None) -> PenStroke:
     return PenStroke(xy, np.full(len(xy), 0.63), np.full(len(xy), 46.0), uid)
 
 
+def _insert(words, bounds, i, base, h, top, rng, *, explicit=False) -> bool:
+    """Close the missing word's slot, then write above a normal word space."""
+    lo, hi = bounds[i]
+    width, height = hi - lo
+    gap = min(rng.uniform(0.74, 0.98) * h, width * 0.41)
+    if explicit:
+        gap = max(gap, 0.48 * h)
+    left = bounds[i - 1][1][0] if i else lo[0]
+    shift = bounds[i + 1][0][0] - left - gap if i + 1 < len(words) else 0
+    centre = left + gap / 2
+    scale = rng.uniform(0.64, 0.75) if explicit else rng.uniform(0.55, 0.71)
+    # Check actual ascenders on both sides after closing the gap. The
+    # insertion can overhang both neighbours but must not touch their ink.
+    bottom = base - 0.99 * h
+    for j, other in enumerate(words):
+        if j == i:
+            continue
+        for s in other:
+            x, y = s.points.T
+            near = np.abs(x - (shift if j > i else 0) - centre) < scale * width / 2 + 0.22 * h
+            if near.any():
+                bottom = min(bottom, y[near].min() - 0.19 * h)
+    scale = min(scale, (bottom - top) / max(height, 0.01))
+    if not explicit and (scale < 0.46 or gap < 0.55 * h):
+        return False
+    if explicit:
+        scale = max(0.42, scale)
+    for other in words[i + 1 :]:
+        for s in other:
+            s.points[:, 0] -= shift
+    word = words[i]
+    start = np.clip(centre - width * scale / 2, bounds[0][0][0], bounds[-1][1][0] - width * scale)
+    for s in word:
+        s.points = (s.points - lo) * scale + [start, bottom - height * scale]
+    v = rng.uniform(0.27, 0.36)
+    caret = np.array(
+        [[-v, 0], [rng.uniform(-0.1, 0.1), -rng.uniform(0.54, 0.79)], [v, rng.uniform(-0.12, 0.09)]]
+    )
+    if rng.random() < 0.6:
+        caret = np.vstack(([-v - 0.06, -0.05], caret, [v + 0.08, -0.02]))
+    if rng.random() < 0.5:
+        caret = caret[::-1]
+    word.insert(0, _stroke(caret * [gap, h] + [centre, base], word[0].unit_id))
+    return True
+
+
 def _edit(words: list[list[PenStroke]], base: float, h: float, pitch: float, rng) -> str | None:
     """Fit a false start or a caret into a line, keeping the intended word intact."""
     bounds = [_bounds(w) for w in words]
@@ -73,6 +119,10 @@ def _edit(words: list[list[PenStroke]], base: float, h: float, pitch: float, rng
         return None
     # The inserted word and its mark share one line's vertical allowance.
     top = max(0.5, base - 0.68 * pitch)
+    if placement == "caret":
+        if width <= 6 * h and _insert(words, bounds, i, base, h, top, rng):
+            return "caret"
+        placement = "after"
     scale = min(rng.uniform(0.56, 0.74), (base - 1.18 * h - top) / height)
     if scale < 0.46 or width < 1.2 * h or width > 6 * h:
         placement = "after"
@@ -100,23 +150,6 @@ def _edit(words: list[list[PenStroke]], base: float, h: float, pitch: float, rng
                 top - (base - 1.18 * h - height * scale),
                 0.09 * h,
             )
-        if placement == "caret":
-            centre = x0 + offset + scale * width / 2
-            v = min(rng.uniform(0.31, 0.54), width / h * 0.33)
-            caret = np.array(
-                [
-                    [-v, 0],
-                    [rng.uniform(-0.14, 0.14), -rng.uniform(0.63, 0.96)],
-                    [v, rng.uniform(-0.13, 0.11)],
-                ]
-            )
-            if rng.random() < 0.6:
-                # A hooked entry or trailing foot, drawn in one movement.
-                caret = np.vstack(([-v - 0.09, -0.05], caret, [v + 0.13, -0.02]))
-            if rng.random() < 0.5:
-                caret = caret[::-1]
-            word.insert(0, _stroke(caret * h + [centre, base], uid))
-            return "caret"
 
     # Prefer a similar-sized word from this line to avoid squashing tall letters.
     candidates = [j for j in range(len(words)) if j != i]
@@ -129,6 +162,12 @@ def _edit(words: list[list[PenStroke]], base: float, h: float, pitch: float, rng
     kind = rng.choice(
         ["strike", "loops", "zigzag", "fill", "ovals"], p=[0.4, 0.16, 0.16, 0.12, 0.16]
     )
+    mark = _crossout(kind, rng)
+    word[:0] = rejected + [_stroke(mark * [span, h] + [x0, base - h], uid)]
+    return f"{kind}_{placement}"
+
+
+def _crossout(kind, rng):
     if kind == "strike":
         x = np.linspace(0, 1, 13)
         y = rng.uniform(0.36, 0.62) + rng.uniform(-0.36, 0.26) * (x - 0.5)
@@ -138,8 +177,27 @@ def _edit(words: list[list[PenStroke]], base: float, h: float, pitch: float, rng
             mark = mark[::-1]
     else:
         mark = scribble(rng, kind)
-    word[:0] = rejected + [_stroke(mark * [span, h] + [x0, base - h], uid)]
-    return f"{kind}_{placement}"
+    return mark
+
+
+def marked_edits(words, units, base, h, rng, counts):
+    """Apply author-specified marks to fitted words without inventing extra text."""
+    for i, unit in enumerate(units):
+        action = unit.attrs.get("edit")
+        if not action:
+            continue
+        if action == "insert":
+            top = max(0.5, base - unit.attrs["headroom_mm"])
+            _insert(words, [_bounds(w) for w in words], i, base, h, top, rng, explicit=True)
+        else:
+            lo, hi = _bounds(words[i])
+            kind = None if action == "scribble" else "strike"
+            mark = _crossout(kind, rng)
+            if action != "scribble":
+                # Cross the letter bodies rather than just the tall ascenders.
+                mark[:, 1] = np.clip(mark[:, 1] + 0.09, 0.25, 0.77)
+            words[i].append(_stroke(lo + mark * (hi - lo), unit.id))
+        counts[action] = counts.get(action, 0) + 1
 
 
 def _join(word: list[PenStroke], h: float, pace: float, rng) -> int:

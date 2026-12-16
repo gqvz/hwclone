@@ -15,11 +15,13 @@ from hwclone.render.common import (
     paper_lines,
     stroke_runs,
 )
-from hwclone.render.pen import INK, PAPER, footprint
+from hwclone.render.pen import CENTRE_FILL, INK, PAPER, footprint, pen_core
 from hwclone.types import InkDocument, PenStroke
 
 
-def draw_pen(c: canvas.Canvas, stroke: PenStroke, width: float, ink=INK) -> None:
+def draw_pen(
+    c: canvas.Canvas, stroke: PenStroke, width: float, ink=INK, centre_fill=CENTRE_FILL
+) -> None:
     """Draw a ballpoint stroke in top-left millimetre coordinates."""
     mark = footprint(stroke, width, ink)
     if mark is None:
@@ -32,6 +34,16 @@ def draw_pen(c: canvas.Canvas, stroke: PenStroke, width: float, ink=INK) -> None
         path.lineTo(*point)
     path.close()
     c.drawPath(path, stroke=0, fill=1, fillMode=1)
+    core = pen_core(stroke, width, colour, centre_fill)
+    if core is not None:
+        xy, thickness, tint = core
+        c.setLineWidth(thickness)
+        c.setStrokeColorRGB(*tint)
+        path = c.beginPath()
+        path.moveTo(*xy[0])
+        for point in xy[1:]:
+            path.lineTo(*point)
+        c.drawPath(path, stroke=1, fill=0)
 
 
 def render_pdf(
@@ -41,6 +53,7 @@ def render_pdf(
     paper: str = "ruled",
     pen_width_mm: float = 0.45,
     pressure_to_width: bool = True,
+    centre_fill: float = CENTRE_FILL,
     ink: tuple[float, float, float] = INK,
 ) -> Path:
     """Write ``doc`` as a multi-page vector PDF (one page per InkPage, mm page sizes, y flipped)."""
@@ -76,7 +89,7 @@ def render_pdf(
         c.setStrokeColorRGB(*ink)
         for s in pg.strokes:
             if pressure_to_width:
-                draw_pen(c, s, pen_width_mm, ink)
+                draw_pen(c, s, pen_width_mm, ink, centre_fill)
                 continue
             for pts, w in stroke_runs(s, pen_width_mm, pressure_to_width):
                 c.setLineWidth(w)

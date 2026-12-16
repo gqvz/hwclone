@@ -3,7 +3,7 @@
 from PIL import Image, ImageDraw
 
 from hwclone.render.common import MARGIN_RGB, RULE_RGB, paper_lines
-from hwclone.render.pen import INK, PAPER, footprint
+from hwclone.render.pen import CENTRE_FILL, INK, PAPER, footprint, pen_core
 from hwclone.types import InkPage
 
 
@@ -11,6 +11,7 @@ def raster_page(
     page: InkPage,
     *,
     ballpoint: bool,
+    centre_fill: float = CENTRE_FILL,
     pixels_per_mm: int = 6,
     pen_width_mm: float = 0.45,
     ruled: bool = True,
@@ -43,4 +44,13 @@ def raster_page(
         if mark is not None:
             outline, colour = mark
             draw.polygon((outline * scale).ravel().tolist(), fill=rgb(colour))
+            core = pen_core(stroke, pen_width_mm, colour, centre_fill)
+            if core is not None:
+                path, thickness, tint = core
+                draw.line(
+                    (path * scale).ravel().tolist(),
+                    fill=rgb(tint),
+                    width=max(1, round(thickness * scale)),
+                    joint="curve",
+                )
     return image.resize(size, Image.Resampling.LANCZOS)

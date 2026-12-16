@@ -804,6 +804,7 @@ impl Studio {
     }
 
     fn generate(&self, cx: &mut Context<Self>) -> Div {
+        let fill_percent = self.centre_fill.read(cx).value().start();
         let messiness = row().flex_wrap().child(muted("Messiness")).children(
             [
                 [
@@ -856,6 +857,18 @@ impl Studio {
                         cx.notify();
                     })),
             )
+            .when(self.ballpoint, |r| {
+                r.child(
+                    row()
+                        .child(muted(format!("Centre fill {fill_percent:.0}%")))
+                        .child(
+                            div().w(px(110.)).child(
+                                gpui_component::slider::Slider::new(&self.centre_fill)
+                                    .disabled(self.busy),
+                            ),
+                        ),
+                )
+            })
             .child(
                 Switch::new("scanned-copy")
                     .label("Scanned copy")
@@ -880,10 +893,15 @@ impl Studio {
             ))
             .when(self.lettering=="neural",|r|r.child(muted("Experimental • trains on verified prose and refines complete lines.")))
             .child(row().flex_wrap().child(muted("Insert drawing")).children(
-                ["Primitives","Free body","State machine","Flowchart","Organic"].map(|name|
+                ["Primitives","Free body","State machine","Flowchart","Organic","SVG"].map(|name|
                     chip(cx,name,false,move |a,w,cx|{
                         let doc=value(&a.document,cx);
-                        fill(&a.document,format!("{doc}\n\n```drawing\n{name}\n```\n"),w,cx);
+                        let block = if name == "SVG" {
+                            "svg\n<svg viewBox=\"0 0 120 60\">\n  <path d=\"M5 50 Q60 -35 115 50\"/>\n</svg>".to_owned()
+                        } else {
+                            format!("drawing\n{name}")
+                        };
+                        fill(&a.document,format!("{doc}\n\n```{block}\n```\n"),w,cx);
                     })
                 )
             ))
@@ -894,6 +912,7 @@ impl Studio {
                     a.run(json!({
                         "action":"render","writer":value(&a.writer,cx),"text":value(&a.document,cx),
                         "lettering":a.lettering,"ballpoint":a.ballpoint,"scanned_copy":a.scanned_copy,
+                        "centre_fill":a.centre_fill.read(cx).value().start() / 100.,
                         "messiness":{"corrections":a.messiness[0],"drift":a.messiness[1],
                                      "speed":a.messiness[2],"ink":a.messiness[3]}
                     }),"Building bank and rendering",w,cx);

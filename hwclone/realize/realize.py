@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hwclone.realize import fit, procedural
-from hwclone.realize.messiness import Messiness, roughen_line
+from hwclone.realize.messiness import Messiness, marked_edits, roughen_line
 from hwclone.realize.realism import (
     RealismParams,
     apply_fatigue,
@@ -185,6 +185,7 @@ class _Ctx:
         self.prev_word: dict[str, tuple[float, float, float, bool]] = {}
         self.right_limit = float("inf")
         self.edits: dict[str, int] = {}
+        self.marked: set[str | None] = set()
 
     def note(self, key: str) -> None:
         self.fallbacks[key] = self.fallbacks.get(key, 0) + 1
@@ -223,6 +224,7 @@ def realize(
             [u.box.x1 for u in page.units if u.kind == "word"], default=page.width_mm
         )
         ordered = sorted(page.units, key=lambda u: u.order)
+        ctx.marked = {u.group for u in ordered if "edit" in u.attrs}
         page_start = ordinal
         axes: dict[str, list[tuple[int, float]]] = {}
         if cfg.realism:
@@ -250,7 +252,7 @@ def realize(
             ink.strokes.extend(strokes)
         if resources.decoder is not None:
             decoded_lines += resources.decoder.decode(page.units, ink.strokes, params.x_height_mm)
-        if cfg.realism:
+        if cfg.realism or ctx.marked:
             original = {u.id: u for u in page_model.pages[pi].units}
             by_id: dict[str | None, list[PenStroke]] = {}
             for stroke in ink.strokes:
@@ -269,24 +271,41 @@ def realize(
                 xh = _xh(first, ctx)
                 pitch = page.ruling.line_spacing_mm if page.ruling else 3 * xh
                 rhythm_rng = _unit_rng(cfg.seed, pi, "rhythm:" + first.id)
-                mark = prose_rhythm(
-                    [[s.points for s in by_id[u.id]] for u in units],
-                    _baseline(first),
-                    xh,
-                    pitch,
-                    params,
-                    rhythm_rng,
-                    false_starts=not effects.corrections,
+                manual = group in ctx.marked
+                mark = (
+                    prose_rhythm(
+                        [[s.points for s in by_id[u.id]] for u in units],
+                        _baseline(first),
+                        xh,
+                        pitch,
+                        params,
+                        rhythm_rng,
+                        false_starts=not effects.corrections and not manual,
+                    )
+                    if cfg.realism
+                    else None
                 )
-                if active:
+                if active and cfg.realism:
                     roughen_line(
                         [by_id[u.id] for u in units],
                         _baseline(first),
                         xh,
                         pitch,
                         positions[first.id] / max(1, total - 1),
-                        effects,
+                        Messiness(0, effects.drift, effects.speed, effects.ink)
+                        if manual
+                        else effects,
                         _unit_rng(cfg.seed, pi, "mess:" + first.id),
+                        ctx.edits,
+                    )
+                    rebuild = True
+                if manual:
+                    marked_edits(
+                        [by_id[u.id] for u in units],
+                        units,
+                        _baseline(first),
+                        xh,
+                        _unit_rng(cfg.seed, pi, "marked:" + first.id),
                         ctx.edits,
                     )
                     rebuild = True
@@ -511,7 +530,12 @@ def _word(u: Unit, rng, ctx: _Ctx) -> list[PenStroke]:
             ctx.recorded_words += 1
     if strokes is None and source is not None:
         edit_rng = None
-        if ctx.cfg.realism and ctx.cfg.messiness.corrections and (u.group or "").startswith("text"):
+        if (
+            ctx.cfg.realism
+            and ctx.cfg.messiness.corrections
+            and u.group not in ctx.marked
+            and (u.group or "").startswith("text")
+        ):
             edit_rng = _unit_rng(ctx.cfg.seed, 0, "overwrite:" + u.id)
         strokes = _compose_letters(text, rng, ctx, edit_rng)
     if strokes and suffix:

@@ -30,7 +30,9 @@ from hwclone.types import Box, Page, PageModel, Ruling, Unit
 
 @dataclass
 class _Atom:
-    pieces: list[tuple[str, object]] = field(
+    edit: str = ""
+    replacement: str = ""
+    pieces: list[tuple[str, str | MathLayout]] = field(
         default_factory=list
     )  # ("text", str) | ("math", MathLayout)
     width: float = 0.0
@@ -61,6 +63,21 @@ def _atoms(runs, xh: float, em: float, metrics: TextMetrics, layouts, max_w: flo
                     continue
                 if tok.isspace():
                     close()
+                    continue
+                mark = re.fullmatch(
+                    r"\{\{(insert|strike|scribble|fix):([^{}|\s]+)(?:\|([^{}|\s]+))?\}\}([.,;:!?]*)",
+                    tok,
+                )
+                if mark and not cur.pieces:
+                    action, word, replacement, suffix = mark.groups()
+                    if (action == "fix") != bool(replacement):
+                        raise ValueError(
+                            "Use {{fix:wrong|right}} or a single word for other edits."
+                        )
+                    cur.edit = action
+                    add_text(word if replacement else word + suffix)
+                    if replacement:
+                        cur.replacement = replacement + suffix
                     continue
                 pieces = break_long_word(tok, max_w, xh, metrics) if not cur.pieces else [tok]
                 for k, w in enumerate(pieces):
@@ -146,9 +163,14 @@ def layout_document(
         sxh, sem = xh * scale, em * scale
         atoms = _atoms(runs, sxh, sem, metrics, layouts, avail)
         gap = cfg.word_gap_mm * scale
+        for atom in atoms:
+            if atom.replacement:
+                atom.width += gap + metrics.word_width_mm(atom.replacement, sxh)
         for idxs in greedy_wrap([a.width for a in atoms], avail, gap):
             line_atoms = [atoms[i] for i in idxs]
             up = gaps_up(max(a.asc for a in line_atoms))
+            if any(a.edit == "insert" for a in line_atoms) and ls < 3.45 * sxh and not fl.at_top():
+                up = max(up, 1)
             dn = gaps_dn(max(a.desc for a in line_atoms))
             if fl.line + up + 1 + dn > cfg.lines_per_page:
                 fl.new_page()
@@ -161,11 +183,31 @@ def layout_document(
             for a in line_atoms:
                 for kind, obj in a.pieces:
                     if kind == "text":
+                        assert isinstance(obj, str)
                         w = metrics.word_width_mm(obj, sxh) * k
+                        attrs: dict = {"x_height_mm": sxh * k}
+                        if a.edit:
+                            attrs["edit"] = a.edit
+                            attrs["headroom_mm"] = by - 1 if fl.at_top() else (up + 0.69) * ls
                         units.append(Unit("", "word", obj, Box(x, by - 1.5 * sxh * k, w, 2.1 * sxh * k),  # noqa: E501
-                                          baseline_y=by, attrs={"x_height_mm": sxh * k}, group=None))  # fmt: skip  # noqa: E501
+                                          baseline_y=by, attrs=attrs, group=None))  # fmt: skip  # noqa: E501
                         x += w
+                        if a.replacement:
+                            x += gap * k
+                            w = metrics.word_width_mm(a.replacement, sxh) * k
+                            units.append(
+                                Unit(
+                                    "",
+                                    "word",
+                                    a.replacement,
+                                    Box(x, by - 1.5 * sxh * k, w, 2.1 * sxh * k),
+                                    baseline_y=by,
+                                    attrs={"x_height_mm": sxh * k},
+                                )
+                            )
+                            x += w
                     else:
+                        assert isinstance(obj, MathLayout)
                         mu = obj.to_units(x, by, sxh * k)
                         fl.groups["math"] += 1
                         for u in mu:
